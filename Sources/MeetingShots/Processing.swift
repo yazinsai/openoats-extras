@@ -9,9 +9,63 @@ let sameShot = liveChanged    // cleanup: below this, two shots are the same pic
 let sameShotSameText = 0.05   // cleanup: below this and with the same text, also the same
 let buildUp = 0.30            // cleanup: below this and with text only added, the earlier shot is a partial
 
+let peopleMargin = 12             // cells to ignore around a detected person
+let cameraShare = 0.2             // a person filling more than this share of the picture...
+let cameraTextChars = 120         // ...with less text than this (letters and digits; menus and name tags stay under it)
+                                  // is a camera view, not content: never saved
+
 let thumbW = 480, thumbH = 270
 
-func thumb(_ image: CGImage) -> [UInt8] {
+/// A small grayscale copy of a screenshot. Cells covered by a person are marked `ignore`, so someone moving
+/// on camera never counts as the screen changing.
+struct Thumb {
+    var px: [UInt8]
+    var ignore: [Bool]
+    var people: Double  // share of the picture showing a person
+}
+
+/// A webcam picture of someone, as opposed to slides or a shared screen (which may have a small presenter inset).
+func isCameraView(_ t: Thumb, lines: [String]) -> Bool {
+    t.people > cameraShare && textKey(lines).joined().count < cameraTextChars
+}
+
+/// Which thumbnail cells show a person, grown outward by `peopleMargin` cells to cover soft edges and motion blur.
+func peopleMask(_ image: CGImage) -> (mask: [Bool], share: Double) {
+    var mask = [Bool](repeating: false, count: thumbW * thumbH)
+    let request = VNGeneratePersonSegmentationRequest()
+    request.qualityLevel = .balanced
+    request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    try? VNImageRequestHandler(cgImage: image).perform([request])
+    guard let buffer = request.results?.first?.pixelBuffer else { return (mask, 0) }
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return (mask, 0) }
+    let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer), stride = CVPixelBufferGetBytesPerRow(buffer)
+    var found = 0
+    for y in 0..<thumbH {
+        for x in 0..<thumbW where base[(y * h / thumbH) * stride + x * w / thumbW] > 64 {
+            mask[y * thumbW + x] = true
+            found += 1
+        }
+    }
+    guard found > 0 else { return (mask, 0) }
+    // Grow the mask: first along rows, then along columns.
+    var wide = mask
+    for y in 0..<thumbH {
+        for x in 0..<thumbW where mask[y * thumbW + x] {
+            for i in max(0, x - peopleMargin)...min(thumbW - 1, x + peopleMargin) { wide[y * thumbW + i] = true }
+        }
+    }
+    var grown = wide
+    for y in 0..<thumbH {
+        for x in 0..<thumbW where wide[y * thumbW + x] {
+            for j in max(0, y - peopleMargin)...min(thumbH - 1, y + peopleMargin) { grown[j * thumbW + x] = true }
+        }
+    }
+    return (grown, Double(found) / Double(mask.count))
+}
+
+func thumb(_ image: CGImage) -> Thumb {
     var px = [UInt8](repeating: 0, count: thumbW * thumbH)
     px.withUnsafeMutableBytes { buf in
         let ctx = CGContext(data: buf.baseAddress, width: thumbW, height: thumbH, bitsPerComponent: 8,
@@ -20,13 +74,14 @@ func thumb(_ image: CGImage) -> [UInt8] {
         ctx.interpolationQuality = .medium
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: thumbW, height: thumbH))
     }
-    return px
+    let people = peopleMask(image)
+    return Thumb(px: px, ignore: people.mask, people: people.share)
 }
 
-func changedFraction(_ a: [UInt8], _ b: [UInt8]) -> Double {
+func changedFraction(_ a: Thumb, _ b: Thumb) -> Double {
     var n = 0
-    for i in 0..<a.count where abs(Int(a[i]) - Int(b[i])) > cellDelta { n += 1 }
-    return Double(n) / Double(a.count)
+    for i in 0..<a.px.count where !a.ignore[i] && !b.ignore[i] && abs(Int(a.px[i]) - Int(b.px[i])) > cellDelta { n += 1 }
+    return Double(n) / Double(a.px.count)
 }
 
 func writePNG(_ image: CGImage, to url: URL) {
@@ -58,7 +113,7 @@ func textKey(_ lines: [String]) -> Set<String> {
 private struct Shot {
     let url: URL
     let time: Date
-    let thumb: [UInt8]
+    let thumb: Thumb
     let lines: [String]
     let key: Set<String>
     var alsoAt: [Date] = []
@@ -83,6 +138,10 @@ func process(_ dir: URL) -> (kept: Int, dropped: Int) {
         firstTime = firstTime ?? time
         let lines = ocrLines(image)
         let shot = Shot(url: url, time: time, thumb: thumb(image), lines: lines, key: textKey(lines))
+        if isCameraView(shot.thumb, lines: lines) {
+            dropped.append(url)
+            continue
+        }
 
         // Partial first: one added line moves so few pixels that it would otherwise pass as "the same".
         if let last = kept.last, isPartial(last, of: shot) {
@@ -104,7 +163,7 @@ func process(_ dir: URL) -> (kept: Int, dropped: Int) {
         let s = max(0, Int(d.timeIntervalSince(start)))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
     }
-    var md = "# Meeting screenshots\n\n\(kept.count) screenshots, \(dropped.count) duplicates removed. "
+    var md = "# Meeting screenshots\n\n\(kept.count) screenshots, \(dropped.count) duplicates and camera views removed. "
     md += "Times are counted from the start of the meeting, so they line up with the transcript. "
     md += "The text under each one was read off the image automatically and may contain small errors.\n"
     for shot in kept {

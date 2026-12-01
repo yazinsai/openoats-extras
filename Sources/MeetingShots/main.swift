@@ -139,7 +139,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func setArea() {
         picker.pick { [weak self] picked in
-            if let picked { self?.region = picked }
+            guard let self, let picked else { return }
+            self.region = picked
+            if let s = self.session { Task { await s.update(region: picked) } }
         }
     }
 

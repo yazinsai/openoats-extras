@@ -21,9 +21,9 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private let queue = DispatchQueue(label: "com.yazinsai.meetingshots.capture")
     private var stream: SCStream?
-    private var lastSaved: [UInt8]?
+    private var lastSaved: Thumb?
     /// `since`: when the screen started changing. `at`: when this exact picture appeared, which names the file.
-    private var pending: (image: CGImage, thumb: [UInt8], since: Date, at: Date)?
+    private var pending: (image: CGImage, thumb: Thumb, since: Date, at: Date)?
     private var awake: NSObjectProtocol?
     private var settle: DispatchWorkItem?
     private var saved = 0
@@ -37,6 +37,28 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func start(region: Region?) async throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let (filter, config) = try await setup(region)
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+        self.stream = stream
+        // Without this macOS naps a windowless app and screenshots land seconds late.
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Capturing meeting screenshots")
+    }
+
+    /// Switches a running session to a newly picked area straight away.
+    func update(region: Region?) async {
+        guard let stream, let (filter, config) = try? await setup(region) else { return }
+        try? await stream.updateContentFilter(filter)
+        try? await stream.updateConfiguration(config)
+        queue.sync {
+            settle?.cancel()
+            pending = nil
+            lastSaved = nil
+        }
+    }
+
+    private func setup(_ region: Region?) async throws -> (SCContentFilter, SCStreamConfiguration) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == region?.displayID }) ?? content.displays.first else {
             throw NSError(domain: "MeetingShots", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
@@ -56,13 +78,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         config.showsCursor = false
         config.queueDepth = 3
         config.pixelFormat = kCVPixelFormatType_32BGRA
-
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
-        self.stream = stream
-        // Without this macOS naps a windowless app and screenshots land seconds late.
-        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Capturing meeting screenshots")
+        return (filter, config)
     }
 
     /// Stops capturing, saves a screenshot still waiting to settle, and runs the cleanup step.
@@ -107,8 +123,9 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         settle?.cancel()
         guard let p = pending else { return }
         pending = nil
-        writePNG(p.image, to: dir.appendingPathComponent(shotNameFormat.string(from: p.at) + ".png"))
         lastSaved = p.thumb
+        if isCameraView(p.thumb, lines: p.thumb.people > cameraShare ? ocrLines(p.image) : []) { return }
+        writePNG(p.image, to: dir.appendingPathComponent(shotNameFormat.string(from: p.at) + ".png"))
         saved += 1
     }
 
