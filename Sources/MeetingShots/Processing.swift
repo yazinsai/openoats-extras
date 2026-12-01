@@ -1,14 +1,15 @@
 import AppKit
 import Vision
 
-// Tuning knobs. A "cell" is one pixel of the 160x90 grayscale thumbnail.
+// Tuning knobs. A "cell" is one pixel of the 480x270 grayscale thumbnail, fine enough that one changed word
+// of small text moves about 25 cells. The pointer is not captured, so tiny changes are real content.
 let cellDelta = 20            // gray levels a cell must move to count as changed
-let liveChanged = 0.003       // fraction of changed cells that means "the screen changed"
-let sameShot = 0.01           // cleanup: below this, two shots are the same picture
+let liveChanged = 0.0002      // fraction of changed cells that means "the screen changed" (about 25 cells)
+let sameShot = liveChanged    // cleanup: below this, two shots are the same picture
 let sameShotSameText = 0.05   // cleanup: below this and with the same text, also the same
 let buildUp = 0.30            // cleanup: below this and with text only added, the earlier shot is a partial
 
-let thumbW = 160, thumbH = 90
+let thumbW = 480, thumbH = 270
 
 func thumb(_ image: CGImage) -> [UInt8] {
     var px = [UInt8](repeating: 0, count: thumbW * thumbH)
@@ -119,14 +120,13 @@ private func isSame(_ a: Shot, _ b: Shot) -> Bool {
     let d = changedFraction(a.thumb, b.thumb)
     if d < sameShot { return true }
     guard d < sameShotSameText, !a.key.isEmpty else { return false }
-    let shared = Double(a.key.intersection(b.key).count)
-    return shared / Double(a.key.union(b.key).count) >= 0.85
+    return a.key == b.key  // any differing line could be the one change that matters
 }
 
 /// True when `a` is an earlier, less complete version of `b`: a slide building up, or text being typed.
 private func isPartial(_ a: Shot, of b: Shot) -> Bool {
     guard !a.key.isEmpty, b.key.count > a.key.count, changedFraction(a.thumb, b.thumb) < buildUp else { return false }
-    return Double(a.key.intersection(b.key).count) / Double(a.key.count) >= 0.75  // leaves room for OCR misreads
+    return Double(a.key.intersection(b.key).count) / Double(a.key.count) >= 0.9
 }
 
 /// An OpenOats meeting folder holds `meeting.json` next to our `screenshots` folder.
@@ -140,7 +140,7 @@ private func meetingStart(for dir: URL) -> Date? {
 
 // MARK: - Self-check (`MeetingShots --selftest`)
 
-private func slide(_ lines: [String], noise: Bool = false) -> CGImage {
+private func slide(_ lines: [String], noise: Bool = false, small: Bool = false) -> CGImage {
     let size = NSSize(width: 1600, height: 900)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 900, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -150,8 +150,8 @@ private func slide(_ lines: [String], noise: Bool = false) -> CGImage {
     NSColor.white.setFill()
     NSRect(origin: .zero, size: size).fill()
     for (i, line) in lines.enumerated() {
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: i == 0 ? 64 : 40), .foregroundColor: NSColor.black]
-        line.draw(at: NSPoint(x: 100, y: 760 - CGFloat(i) * 90), withAttributes: attrs)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: small ? 13 : (i == 0 ? 64 : 40)), .foregroundColor: NSColor.black]
+        line.draw(at: NSPoint(x: 100, y: 760 - CGFloat(i) * (small ? 20 : 90)), withAttributes: attrs)
     }
     if noise {  // a mouse-pointer-sized blemish
         NSColor.gray.setFill()
@@ -177,6 +177,19 @@ func selfTest() {
     precondition(changedFraction(t[1], t[2]) < liveChanged, "a pointer-sized change must not trigger a screenshot")
     precondition(changedFraction(t[0], t[1]) >= liveChanged, "a new line of text must trigger a screenshot")
     precondition(changedFraction(t[1], t[3]) >= sameShot, "different text in the same layout must not be a duplicate")
+    // Small text: a page of 13-point lines where a single number changes.
+    let page = (1...30).map { "Line item \($0): budget approved for the next quarter" }
+    var edited = page
+    edited[14] = "Line item 15: budget rejected for the next quarter"
+    let small = [slide(page, small: true), slide(edited, small: true)]
+    precondition(changedFraction(thumb(small[0]), thumb(small[1])) >= liveChanged, "one changed word of small text must trigger a screenshot")
+    let smallDir = dir.deletingLastPathComponent().appendingPathComponent("small")
+    try! FileManager.default.createDirectory(at: smallDir, withIntermediateDirectories: true)
+    writePNG(small[0], to: smallDir.appendingPathComponent("2026-01-01_11-00-00.png"))
+    writePNG(small[1], to: smallDir.appendingPathComponent("2026-01-01_11-00-30.png"))
+    precondition(process(smallDir).kept == 2, "a one-word change in small text must survive cleanup")
+    precondition(try! String(contentsOf: smallDir.appendingPathComponent("index.md"), encoding: .utf8).contains("budget rejected"), "small text not read")
+
     for (name, image) in frames { writePNG(image, to: dir.appendingPathComponent("2026-01-01_\(name).png")) }
 
     let result = process(dir)
