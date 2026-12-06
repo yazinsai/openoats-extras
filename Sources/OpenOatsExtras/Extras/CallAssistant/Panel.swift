@@ -378,17 +378,17 @@ private final class ChecklistView: NSView {
     private let font = NSFont.systemFont(ofSize: 11)
     private let wrap: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.lineBreakMode = .byWordWrapping; return s }()
 
-    /// Each row's rect and its text and outcome, at most two lines of text per row.
+    /// Each row's rect and its text and outcome. What's still open comes first, at most two lines a row; done rows sink to one line.
     private func layout() -> (rows: [(item: Item, rect: NSRect, text: NSAttributedString, outcome: NSAttributedString)], height: CGFloat) {
         let width = max(bounds.width, panelWidth - 20)
         var rows: [(Item, NSRect, NSAttributedString, NSAttributedString)] = [], y: CGFloat = 18
-        for item in items {
+        for item in items.filter({ $0.status != .done }) + items.filter({ $0.status == .done }) {
             let outcome = NSAttributedString(string: item.outcome, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor])
             let text = NSAttributedString(string: item.text, attributes: [.font: font, .paragraphStyle: wrap,
                                                                           .foregroundColor: item.status == .done ? NSColor.secondaryLabelColor : NSColor.labelColor])
             let textWidth = width - 16 - (item.outcome.isEmpty ? 0 : min(120, ceil(outcome.size().width)) + 8)
             let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
-            let height = min(ceil(text.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).height), lineHeight * 2) + 5
+            let height = min(ceil(text.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).height), lineHeight * (item.status == .done ? 1 : 2)) + 5
             rows.append((item, NSRect(x: 0, y: y, width: width, height: height), text, outcome))
             y += height
         }
