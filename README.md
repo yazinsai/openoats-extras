@@ -30,7 +30,7 @@ A live helper during OpenOats calls (macOS 26). While OpenOats records, a small 
 1. Open the app. The OpenOats Extras window opens; turn on the extras you want. **Browse Extras…** in the menu bar opens it again.
 2. **Open at Login** in the menu keeps it running whenever OpenOats starts a meeting.
 3. For Screenshots: allow the app under System Settings → Privacy & Security → Screen Recording (it asks when Screenshots first runs), then reopen it. Then **Set Capture Area…** in the menu and drag the box.
-4. For the Call Assistant: **Set Claude API Key…** in the menu (stored in the login Keychain, service `OpenOats Extras`, account `anthropic`). The first call downloads Apple's English speech model if it is missing.
+4. For the Call Assistant: **Set Claude API Key…** in the menu, which then reads **Claude API Key Saved (Change…)** (stored in the login Keychain, service `OpenOats Extras`, account `anthropic`). The first call downloads Apple's English speech model if it is missing.
 
 ## Output
 

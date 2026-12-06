@@ -48,7 +48,7 @@ final class CallAssistantExtra: NSObject, Extra {
     }
 
     func menuItems() -> [NSMenuItem] {
-        let i = NSMenuItem(title: "Set Claude API Key…", action: #selector(setKey), keyEquivalent: "")
+        let i = NSMenuItem(title: hasAPIKey() ? "Claude API Key Saved (Change…)" : "Set Claude API Key…", action: #selector(setKey), keyEquivalent: "")
         i.target = self
         return [i]
     }

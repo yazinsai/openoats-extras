@@ -297,6 +297,12 @@ func apiKey() -> String? {
     return String(data: data, encoding: .utf8)
 }
 
+/// Whether a key is saved, without reading it (so no Keychain prompt).
+func hasAPIKey() -> Bool {
+    ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"].map { !$0.isEmpty } ?? false
+        || SecItemCopyMatching(keyQuery as CFDictionary, nil) == errSecSuccess
+}
+
 func setAPIKey(_ key: String) -> Bool {
     SecItemDelete(keyQuery as CFDictionary)
     var item = keyQuery
