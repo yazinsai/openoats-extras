@@ -64,10 +64,13 @@ def speech(text, voice, tmp):
 
 
 def score(meeting, output):
-    """Seconds from each turn's speech to its first words, its final line, and the next cards (p50/p90)."""
+    """Seconds from each turn's speech to its first words, its final line, and the cards that took that line in (p50/p90)."""
     lines = open(output).read().splitlines()
     t0 = float(re.search(r"started ([\d.]+)", "\n".join(lines)).group(1))
-    events = [(t0 + float(m[1]), m[2], m[3]) for m in (re.match(r"\s*([\d.]+) (You|Them|cards)( [~=])?", l) for l in lines) if m]
+    events = [(t0 + float(m[1]), m[2], m[3]) for m in (re.match(r"\s*([\d.]+) (You|Them)( [~=])", l) for l in lines) if m]
+    # A cards line says how long after each line it took in it arrived: "..., 2.9/1.2s after the lines)".
+    replies = [(t0 + float(m[1]), [float(x) for x in m[2].split("/")])
+               for m in (re.match(r"\s*([\d.]+) cards in .*?, ([\d./]+)s after the lines", l) for l in lines) if m]
     turns = {}
     for row in open(os.path.join(meeting, "fake-turns.tsv")):
         at, n, edge, speaker = row.split("\t")[:4]
@@ -76,11 +79,11 @@ def score(meeting, output):
     for t in turns.values():
         words = next((at for at, who, kind in events if who == t["who"] and kind == " ~" and at >= t["start"]), None)
         line = next((at for at, who, kind in events if who == t["who"] and kind == " =" and at >= t["end"] - 0.3), None)
-        card = next((at for at, who, _ in events if who == "cards" and line and at > line), None)
+        card = next((at for at, since in replies if line and any(abs(at - s - line) < 0.08 for s in since)), None)
         for xs, at, since in ((first, words, t["start"]), (final, line, t["end"]), (cards, card, t["end"])):
             if at: xs.append(at - since)
     pick = lambda xs, p: sorted(xs)[min(len(xs) - 1, round((len(xs) - 1) * p))]
-    for name, xs in (("speech start -> first words", first), ("speech end -> final line", final), ("speech end -> next card update", cards)):
+    for name, xs in (("speech start -> first words", first), ("speech end -> final line", final), ("speech end -> cards", cards)):
         print(f"{name:28s} n={len(xs):<3d} p50={pick(xs, .5):.2f} p90={pick(xs, .9):.2f}" if xs else f"{name:28s} n=0")
 
 
