@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""A made-up sales call written into a stand-in OpenOats meeting folder in real time, for testing the Call Assistant.
+"""A made-up call written into a stand-in OpenOats meeting folder in real time, for testing the Call Assistant.
 
-    scripts/fake-meeting.py [meetings-dir] [--lead-in SECONDS]
+    scripts/fake-meeting.py [meetings-dir] [--lead-in SECONDS] [--script FILE --brief FILE]
     scripts/fake-meeting.py --score <meeting-dir> <output of OpenOatsExtras --assist>
+
+The default is a made-up sales call. --script plays your own: one "Name: text" line per turn, where "You" is the mic and
+every other name is the far side (each gets its own voice), "(pause N)" for N seconds of silence, and "#" for comments.
+--brief is copied to fake-brief.md in its place.
 
 Makes <meetings-dir>/<now>-fake-call/ with meeting.json (state: recording), then appends both voices to mic.pcm ("You")
 and system.pcm ("Them") as raw 16 kHz mono Int16, 50 ms at a time, the way OpenOats does. At the end the state becomes
@@ -52,6 +56,7 @@ SCRIPT = [
     ("them", "Let me check with Priya first and get back to you."),
 ]
 VOICE = {"you": "Samantha", "them": "Daniel"}
+MORE_VOICES = ["Moira", "Karen", "Tessa", "Daniel"]  # for the far side's names in a --script file, in order of first turn
 RATE, CHUNK, GAP = 16000, 800, 0.7  # samples per second, samples per 50 ms chunk, seconds between turns
 
 
@@ -61,6 +66,25 @@ def speech(text, voice, tmp):
     subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", aiff, wav], check=True)
     with wave.open(wav) as w:
         return w.readframes(w.getnframes())
+
+
+def read_script(path):
+    """(speaker, text) turns, with speaker "pause" and the seconds as text for a silence. Names other than You get voices."""
+    turns = []
+    for row in open(path):
+        row = row.strip()
+        if not row or row.startswith("#"):
+            continue
+        if m := re.fullmatch(r"\(pause ([\d.]+)\)", row):
+            turns.append(("pause", m[1]))
+            continue
+        name, text = (x.strip() for x in row.split(":", 1))
+        if name.lower() == "you":
+            name = "you"
+        elif name not in VOICE:
+            VOICE[name] = MORE_VOICES[(len(VOICE) - 2) % len(MORE_VOICES)]
+        turns.append((name, text))
+    return turns
 
 
 def score(meeting, output):
@@ -91,12 +115,15 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["--score"]:
         return score(args[1], args[2])
-    lead_in = float(args[args.index("--lead-in") + 1]) if "--lead-in" in args else 5
+    flag = lambda name: args[args.index(name) + 1] if name in args else None
+    lead_in = float(flag("--lead-in") or 5)
+    script = read_script(flag("--script")) if flag("--script") else SCRIPT
+    brief = open(flag("--brief")).read() if flag("--brief") else BRIEF
     root = args[0] if args and not args[0].startswith("--") else os.path.join(tempfile.gettempdir(), "openoats-extras-fake")
     meeting = os.path.join(root, datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-fake-call")
     os.makedirs(meeting)
     with open(os.path.join(root, "fake-brief.md"), "w") as f:
-        f.write(BRIEF)
+        f.write(brief)
     state = {"state": "recording", "startedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")}
     with open(os.path.join(meeting, "meeting.json"), "w") as f:
         json.dump(state, f)
@@ -106,8 +133,13 @@ def main():
     tracks = {"you": bytearray(silence(lead_in)), "them": bytearray(silence(lead_in))}
     turns = []  # (byte where speech starts, byte where it ends, speaker, text)
     with tempfile.TemporaryDirectory() as tmp:
-        for speaker, text in SCRIPT:
-            voice = speech(text, VOICE[speaker], tmp)
+        for name, text in script:
+            if name == "pause":
+                for who in tracks:
+                    tracks[who] += silence(float(text))
+                continue
+            speaker = "you" if name == "you" else "them"  # everyone on the far side shares one track
+            voice = speech(text, VOICE[name], tmp)
             turns.append((len(tracks["you"]), len(tracks["you"]) + len(voice), speaker, text))
             audio = voice + silence(GAP)
             for who in tracks:
