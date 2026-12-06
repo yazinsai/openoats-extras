@@ -145,7 +145,10 @@ final class CallAssistant {
     private(set) var volatile: [Speaker: String] = [:]
     private(set) var cards: [Card]
     private(set) var status = "Starting…"
-    private(set) var done = false
+    /// idle → starting → running → stopping → stopped. Stopped is terminal; a stop while starting is picked up by start().
+    enum Phase: Comparable { case idle, starting, running, stopping, stopped }
+    private(set) var phase = Phase.idle
+    var done: Bool { phase == .stopped }
     var onChange: (() -> Void)?
     var onEvent: ((LiveEvent) -> Void)?
 
@@ -168,6 +171,8 @@ final class CallAssistant {
     }
 
     func start() async {
+        guard phase == .idle else { return }
+        phase = .starting
         let dir = meeting.appendingPathComponent("assistant", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? brief.write(to: dir.appendingPathComponent("brief.md"), atomically: true, encoding: .utf8)
@@ -183,27 +188,44 @@ final class CallAssistant {
                 Task { await self.stop() }
             }
         }
-
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
-            return fail("English speech recognition is not available on this Mac")
-        }
-        tracks = [Track(url: meeting.appendingPathComponent("mic.pcm"), speaker: .you, locale: locale),
-                  Track(url: meeting.appendingPathComponent("system.pcm"), speaker: .them, locale: locale)]
-        do {
-            for track in tracks {
-                try await track.start { [weak self] result, start, at in self?.heard(result, from: track.speaker, start: start, readAt: at) }
-            }
-        } catch {
-            return fail("Could not start transcription: \(error.localizedDescription)")
-        }
+        let problem = await startTracks()
+        guard phase == .starting else { return await teardown() }  // stopped while starting up
+        phase = .running
+        if let problem { return fail(problem) }
         // Without this macOS naps a menu bar app, and lines and cards land seconds late.
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Call Assistant")
         status = apiKey() == nil ? "No Claude API key: use Set Claude API Key… in the menu" : "Listening"
         onChange?()
     }
 
-    /// Finishes transcribing what was recorded, waits for the last model turn, and closes the transcript.
+    /// Starts one track per side, keeping each that started in `tracks`; gives up early once a stop comes in.
+    private func startTracks() async -> String? {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
+            return "English speech recognition is not available on this Mac"
+        }
+        for (name, speaker) in [("mic.pcm", Speaker.you), ("system.pcm", .them)] where phase == .starting {
+            let track = Track(url: meeting.appendingPathComponent(name), speaker: speaker, locale: locale)
+            do {
+                try await track.start { [weak self] result, start, at in self?.heard(result, from: speaker, start: start, readAt: at) }
+            } catch {
+                return "Could not start transcription: \(error.localizedDescription)"
+            }
+            tracks.append(track)
+        }
+        return nil
+    }
+
     func stop() async {
+        switch phase {
+        case .idle, .running: await teardown()
+        case .starting: phase = .stopping  // start() tears down once its current step returns
+        case .stopping, .stopped: break
+        }
+    }
+
+    /// Finishes transcribing what was recorded, waits for the last model turn, and closes the transcript.
+    private func teardown() async {
+        phase = .stopping
         watch?.invalidate()
         for track in tracks { await track.finish() }
         tracks = []
@@ -212,7 +234,7 @@ final class CallAssistant {
         transcript = nil
         awake.map(ProcessInfo.processInfo.endActivity)
         awake = nil
-        done = true
+        phase = .stopped
         onChange?()
     }
 
@@ -267,6 +289,27 @@ final class CallAssistant {
             ask()
         }
     }
+}
+
+/// Part of `--selftest`: a stop that lands while start() waits ends the assistant for good, and stopped stays stopped.
+@available(macOS 26, *)
+@MainActor
+func lifecycleSelfTest() async {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meetingshots-lifecycle-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { preconditionFailure("lifecycle selftest never reached stopped") }
+    let a = CallAssistant(meeting: dir, brief: "B")
+    let starting = Task { await a.start() }
+    while a.phase == .idle { await Task.yield() }
+    precondition(a.phase == .starting, "start did not wait on the speech model")
+    await a.stop()
+    await starting.value
+    precondition(a.phase == .stopped && a.status == "Starting…", "start resumed after a stop: \(a.phase) \(a.status)")
+    let b = CallAssistant(meeting: dir, brief: "B")
+    await b.stop()
+    await b.start()
+    precondition(b.phase == .stopped, "start ran after a stop")
+    print("assistant lifecycle selftest ok")
 }
 
 // MARK: - Command line

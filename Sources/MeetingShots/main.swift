@@ -239,6 +239,10 @@ func value(after flag: String, offset: Int = 1) -> String? {
 if args.contains("--selftest") {
     assistantSelfTest()
     selfTest()
+    if #available(macOS 26, *) {
+        Task { await lifecycleSelfTest(); exit(0) }
+        RunLoop.main.run()
+    }
 } else if let dir = value(after: "--assist") {
     guard #available(macOS 26, *) else { print("the Call Assistant needs macOS 26"); exit(1) }
     Task { await assistHeadless(meeting: URL(fileURLWithPath: dir), briefFile: value(after: "--brief").map { URL(fileURLWithPath: $0) }) }
