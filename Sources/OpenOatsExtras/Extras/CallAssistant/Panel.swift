@@ -1,12 +1,15 @@
 import AppKit
 
-// The Call Assistant's floating panel: a brief box until a brief is pasted, then cards and the last words heard.
+// The Call Assistant's floating panel: a brief box until a brief is pasted, then the agenda clock, cards, the checklist
+// and the last words heard.
 
 private let panelWidth: CGFloat = 340
 private let testHooks = ProcessInfo.processInfo.environment
+/// Yellow that stays readable on a light panel.
+private let amber = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0.7, green: 0.45, blue: 0, alpha: 1) }
 private let kindNames: [CardKind: (String, NSColor)] = [
-    .askNext: ("Ask next", .systemBlue), .needsReply: ("Needs a reply", .systemOrange), .checklist: ("Checklist", .systemGray),
-    .probe: ("Probe", .systemPurple), .fromBrief: ("From your brief", .systemGreen),
+    .askNext: ("Ask next", .systemBlue), .needsReply: ("Needs a reply", .systemOrange), .probe: ("Probe", .systemPurple),
+    .fromBrief: ("From your brief", .systemGreen), .headsUp: ("Heads-up", amber),
 ]
 
 /// Floats over the call without taking focus, and is marked to stay out of screen sharing and screenshots.
@@ -16,9 +19,13 @@ final class AssistantPanel: NSPanel {
     var onClose: (() -> Void)?
     private(set) var assistant: CallAssistant?
     private let stack = NSStackView()
-    private let hint = NSTextField(wrappingLabelWithString: "Paste a brief for this call to start the assistant. Lines starting with “- [ ]” become your checklist.")
+    private let hint = NSTextField(wrappingLabelWithString: "Paste a brief for this call to start the assistant. Lines starting with “- [ ]” become your checklist, "
+                                   + "and “## Agenda” lines like “- 5m Demo” start a clock.")
     private let briefScroll = NSScrollView()
+    private let clock = ClockView()
     private let cards = CardsView()
+    private let checklist = ChecklistView()
+    private var tick: Timer?
     private let heard = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
 
@@ -46,18 +53,21 @@ final class AssistantPanel: NSPanel {
         for label in [hint, heard, status] { label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor }
         status.textColor = .systemRed
         cards.onEvent = { [weak self] in self?.assistant?.send($0) }
+        checklist.onToggle = { [weak self] in self?.assistant?.send(.toggle($0)) }
 
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        for view in [hint, briefScroll, cards, heard, status] as [NSView] {
+        for view in [clock, hint, briefScroll, cards, checklist, heard, status] as [NSView] {
             stack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalToConstant: panelWidth - 20).isActive = true
         }
         contentView = stack
         refresh()
         if let screen = NSScreen.main?.visibleFrame { setFrameTopLeftPoint(NSPoint(x: screen.maxX - panelWidth - 20, y: screen.maxY - 20)) }
+        setFrameAutosaveName("Call Assistant")  // back where you last put it, on whichever display
+        fit()
         // Test hook: a brief file "pasted" on open, for checks on a Mac nobody is at.
         if let file = testHooks["OPENOATS_EXTRAS_TEST_BRIEF"], let text = try? String(contentsOfFile: file, encoding: .utf8) {
             DispatchQueue.main.async { self.begin(with: text) }
@@ -67,6 +77,8 @@ final class AssistantPanel: NSPanel {
     override var canBecomeKey: Bool { true }  // for typing and pasting the brief
 
     override func close() {
+        tick?.invalidate()
+        setFrameAutosaveName("")  // frees the name for the next call's panel; the position is already saved
         if let assistant, !assistant.done { Task { await assistant.stop() } }
         onClose?()
         onClose = nil
@@ -79,7 +91,21 @@ final class AssistantPanel: NSPanel {
         self.assistant = assistant
         assistant.onChange = { [weak self] in self?.refresh() }
         Task { await assistant.start() }
+        if !assistant.brief.agenda.isEmpty {
+            tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateClock()
+                    self?.snapshot()
+                }
+            }
+        }
         refresh()
+    }
+
+    private func updateClock() {
+        guard let assistant else { return }
+        clock.agenda = assistant.brief.agenda
+        clock.pace = pace(assistant.brief, elapsed: assistant.elapsed, said: assistant.board.segment)
     }
 
     private func refresh() {
@@ -89,20 +115,34 @@ final class AssistantPanel: NSPanel {
         briefScroll.isHidden = started
         cards.isHidden = !started
         heard.isHidden = !started
-        cards.cards = assistant?.cards ?? []
+        clock.isHidden = assistant?.brief.agenda.isEmpty ?? true
+        cards.cards = assistant?.board.cards ?? []
+        checklist.items = assistant?.board.items ?? []
+        checklist.isHidden = checklist.items.isEmpty
         heard.attributedStringValue = heardText()
         let message = assistant?.status ?? ""
         status.stringValue = message
         status.isHidden = ["", "Listening", "Starting…"].contains(message)
+        if started { updateClock() }
         fit()
-        // Test hook: screen capture can't see this panel (sharingType .none), so it can draw itself to a PNG.
-        if let path = testHooks["OPENOATS_EXTRAS_TEST_SNAPSHOT"], let view = contentView {
-            view.layoutSubtreeIfNeeded()
-            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                view.cacheDisplay(in: view.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-            }
+        snapshot()
+    }
+
+    /// Test hook: screen capture can't see this panel (sharingType .none), so it can draw itself to a PNG.
+    private func snapshot() {
+        guard let path = testHooks["OPENOATS_EXTRAS_TEST_SNAPSHOT"], let view = contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds), let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {  // the window's background under the views
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor.windowBackgroundColor.setFill()
+            view.bounds.fill()
+            NSGraphicsContext.restoreGraphicsState()
         }
+        view.displayIgnoringOpacity(view.bounds, in: context)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: path))
     }
 
     /// Grows or shrinks to the content, keeping the top edge where it is.
@@ -151,7 +191,7 @@ private final class CardsView: NSView {
             needsDisplay = true
         }
     }
-    var onEvent: ((CardEvent) -> Void)?
+    var onEvent: ((BoardEvent) -> Void)?
 
     private var expanded = false
     private var fresh: [String: Date] = [:]  // new urgent cards, highlighted until the date
@@ -216,12 +256,17 @@ private final class CardsView: NSView {
     private func drawCard(_ card: Card, in rect: NSRect, small: Bool, pulse: Double?, alpha: CGFloat = 1) {
         let (name, color) = kindNames[card.kind]!
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
-        (pulse != nil ? color.withAlphaComponent(0.16 * alpha) : NSColor.controlBackgroundColor.withAlphaComponent(alpha)).setFill()
+        NSColor.controlBackgroundColor.withAlphaComponent(alpha).setFill()
         shape.fill()
+        // A heads-up is about you, not them, so it keeps a faint tint of its own.
+        if pulse != nil || card.kind == .headsUp {
+            color.withAlphaComponent((pulse != nil ? 0.16 : 0.1) * alpha).setFill()
+            shape.fill()
+        }
         (card.urgency == 3 ? color : NSColor.separatorColor).withAlphaComponent((pulse.map { 0.5 + 0.5 * $0 } ?? 0.6) * alpha).setStroke()
         shape.lineWidth = 1 + 2 * CGFloat(pulse ?? 0)
         shape.stroke()
-        let label = name.uppercased() + (card.state.isPinned ? "  ·  PINNED" : "")
+        let label = ([name] + (card.who.isEmpty ? [] : [card.who]) + (card.state.isPinned ? ["pinned"] : [])).joined(separator: " · ").uppercased()
         (label as NSString).draw(at: NSPoint(x: rect.minX + 10, y: rect.minY + 6),
                                  withAttributes: [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: color.withAlphaComponent(alpha)])
         NSAttributedString(string: card.text, attributes: textAttributes(small: small))
@@ -276,5 +321,100 @@ private final class CardsView: NSView {
         } else if let slot = slot(at: d.at, in: layout().items) {
             onEvent?(.pin(d.id, slot: slot))
         }
+    }
+}
+
+/// The agenda clock: time into the call against the plan, the segment the talk is in, and how far over it runs.
+/// Neutral on time, amber when the segment runs clearly over, red in the last minutes of the plan and past it.
+@available(macOS 26, *)
+private final class ClockView: NSView {
+    var pace: Pace? { didSet { if pace != oldValue { needsDisplay = true } } }
+    var agenda: [Brief.Segment] = []
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 24) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let p = pace else { return }
+        let tone: NSColor = p.late ? .systemRed : p.behind ? amber : .secondaryLabelColor
+        let time = NSAttributedString(string: "\(clock(p.elapsed)) / \(clock(p.planned))", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: p.late ? NSColor.systemRed : NSColor.labelColor])
+        time.draw(at: .zero)
+        var right = ""
+        if p.behind { right = "+" + (p.over >= 60 ? "\(Int(p.over / 60))m" : "\(Int(p.over))s") + " over" }
+        let overText = NSAttributedString(string: right, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: tone])
+        overText.draw(at: NSPoint(x: bounds.width - overText.size().width, y: 1))
+        let titleX = time.size().width + 10
+        let name = agenda[p.segment].title.split(separator: ":").first ?? ""  // "Reveal" of "Reveal: the walkthrough"
+        let title = NSAttributedString(string: "\(p.segment + 1)/\(agenda.count)  \(name)", attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: p.behind || p.late ? tone : NSColor.secondaryLabelColor,
+            .paragraphStyle: { let s = NSMutableParagraphStyle(); s.lineBreakMode = .byTruncatingTail; return s }()])
+        title.draw(with: NSRect(x: titleX, y: 1, width: bounds.width - titleX - overText.size().width - 8, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        // The bar: the whole planned call, with a notch where each segment ends.
+        let bar = NSRect(x: 0, y: 19, width: bounds.width, height: 3)
+        NSColor.separatorColor.setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+        (p.late || p.behind ? tone : NSColor.controlAccentColor).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: bar.minY, width: bar.width * min(1, p.elapsed / max(1, p.planned)), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+        NSColor.windowBackgroundColor.setFill()
+        var end = 0.0
+        for segment in agenda.dropLast() {
+            end += segment.minutes * 60
+            NSRect(x: bar.width * end / p.planned - 1, y: bar.minY, width: 2, height: 3).fill()
+        }
+    }
+}
+
+/// The checklist ledger: ○ open, ◐ raised with no owner or date yet, ✓ done, with the outcome on the right.
+/// A click ticks or unticks a row, and the model leaves that row alone from then on.
+private final class ChecklistView: NSView {
+    var items: [Item] = [] { didSet { if items != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var onToggle: ((String) -> Void)?
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: layout().height) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private let font = NSFont.systemFont(ofSize: 11)
+    private let wrap: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.lineBreakMode = .byWordWrapping; return s }()
+
+    /// Each row's rect and its text and outcome, at most two lines of text per row.
+    private func layout() -> (rows: [(item: Item, rect: NSRect, text: NSAttributedString, outcome: NSAttributedString)], height: CGFloat) {
+        let width = max(bounds.width, panelWidth - 20)
+        var rows: [(Item, NSRect, NSAttributedString, NSAttributedString)] = [], y: CGFloat = 18
+        for item in items {
+            let outcome = NSAttributedString(string: item.outcome, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor])
+            let text = NSAttributedString(string: item.text, attributes: [.font: font, .paragraphStyle: wrap,
+                                                                          .foregroundColor: item.status == .done ? NSColor.secondaryLabelColor : NSColor.labelColor])
+            let textWidth = width - 16 - (item.outcome.isEmpty ? 0 : min(120, ceil(outcome.size().width)) + 8)
+            let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+            let height = min(ceil(text.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).height), lineHeight * 2) + 5
+            rows.append((item, NSRect(x: 0, y: y, width: width, height: height), text, outcome))
+            y += height
+        }
+        return (rows, y)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let (rows, _) = layout()
+        let done = items.filter { $0.status == .done }.count
+        ("CHECKLIST  \(done)/\(items.count) DONE" as NSString).draw(at: NSPoint(x: 0, y: 2), withAttributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+        let marks: [Item.Status: (String, NSColor)] = [.open: ("○", .tertiaryLabelColor), .raised: ("◐", amber), .done: ("✓", .systemGreen)]
+        for (item, rect, text, outcome) in rows {
+            let (mark, color) = marks[item.status]!
+            (mark as NSString).draw(at: NSPoint(x: rect.minX, y: rect.minY + 1), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: color])
+            let outcomeWidth = item.outcome.isEmpty ? 0 : min(120, ceil(outcome.size().width))
+            if outcomeWidth > 0 {
+                outcome.draw(with: NSRect(x: rect.maxX - outcomeWidth, y: rect.minY + 2, width: outcomeWidth, height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            }
+            text.draw(with: NSRect(x: rect.minX + 16, y: rect.minY + 1, width: rect.width - 16 - (outcomeWidth > 0 ? outcomeWidth + 8 : 0), height: rect.height - 1),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if let row = layout().rows.first(where: { $0.rect.contains(p) }) { onToggle?(row.item.id) }
     }
 }

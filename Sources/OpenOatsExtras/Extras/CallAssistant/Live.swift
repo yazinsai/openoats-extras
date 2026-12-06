@@ -23,12 +23,15 @@ final class Track: @unchecked Sendable {
     private let (inputs, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
     private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
+    private let hints: [String]
     private var converter: AVAudioConverter?
     private var results: Task<Void, Never>?
 
-    init(url: URL, speaker: Speaker, locale: Locale) {
+    /// `hints`: names and terms from the brief, for the transcriber to favour.
+    init(url: URL, speaker: Speaker, locale: Locale, hints: [String]) {
         self.url = url
         self.speaker = speaker
+        self.hints = hints
         offset = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0) & ~1
         base = Double(offset / 2) / 16000
         transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
@@ -48,6 +51,11 @@ final class Track: @unchecked Sendable {
             converter = AVAudioConverter(from: pcmFormat, to: format)
         }
         try await analyzer.prepareToAnalyze(in: format)
+        if !hints.isEmpty {  // measured on macOS 26.6: accepted, but SpeechTranscriber's output does not change
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = hints
+            try await analyzer.setContext(context)
+        }
         results = Task { [transcriber] in
             do {
                 for try await result in transcriber.results {
@@ -134,10 +142,10 @@ enum LiveEvent {
 @MainActor
 final class CallAssistant {
     let meeting: URL
-    let brief: String
+    let brief: Brief
     private(set) var lines: [Line] = []
     private(set) var volatile: [Speaker: String] = [:]
-    private(set) var cards: [Card]
+    private(set) var board: Board
     private(set) var status = "Starting…"
     /// idle → starting → running → stopping → stopped. Stopped is terminal; a stop while starting is picked up by start().
     enum Phase: Comparable { case idle, starting, running, stopping, stopped }
@@ -156,13 +164,18 @@ final class CallAssistant {
 
     init(meeting: URL, brief: String) {
         self.meeting = meeting
-        self.brief = brief
-        cards = checklistCards(brief)
+        self.brief = Brief(brief)
+        board = Board(self.brief)
     }
 
-    func send(_ event: CardEvent) {
-        cards = reduce(cards, event)
+    func send(_ event: BoardEvent) {
+        board = reduce(board, event)
         onChange?()
+    }
+
+    /// Seconds into the recording, read off the mic track's size: the clock transcript lines are on.
+    var elapsed: Double {
+        Double((try? FileManager.default.attributesOfItem(atPath: meeting.appendingPathComponent("mic.pcm").path)[.size] as? UInt64) ?? 0) / 32000
     }
 
     func start() async {
@@ -170,7 +183,7 @@ final class CallAssistant {
         phase = .starting
         let dir = meeting.appendingPathComponent("assistant", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? brief.write(to: dir.appendingPathComponent("brief.md"), atomically: true, encoding: .utf8)
+        try? brief.text.write(to: dir.appendingPathComponent("brief.md"), atomically: true, encoding: .utf8)
         let file = dir.appendingPathComponent("transcript.md")
         if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
         transcript = try? FileHandle(forWritingTo: file)
@@ -199,7 +212,7 @@ final class CallAssistant {
             return "English speech recognition is not available on this Mac"
         }
         for (name, speaker) in [("mic.pcm", Speaker.you), ("system.pcm", .them)] where phase == .starting {
-            let track = Track(url: meeting.appendingPathComponent(name), speaker: speaker, locale: locale)
+            let track = Track(url: meeting.appendingPathComponent(name), speaker: speaker, locale: locale, hints: brief.vocabulary)
             do {
                 try await track.start { [weak self] result, start, at in self?.heard(result, from: speaker, start: start, readAt: at) }
             } catch {
@@ -272,7 +285,7 @@ final class CallAssistant {
         guard phase < .stopping, inFlight == nil, !unsent.isEmpty, let key = apiKey() else { return }
         let waiting = unsent
         unsent = []
-        let request = cardRequest(brief: brief, lines: lines, cards: cards)
+        let request = cardRequest(brief: brief, lines: lines, board: board, elapsed: elapsed)
         let sent = Date()
         onEvent?(.asking(newLines: waiting.count))
         inFlight = Task {
@@ -280,7 +293,7 @@ final class CallAssistant {
                 let answer = try await askClaude(request, key: key)
                 let now = Date()
                 failures = 0
-                cards = reduce(cards, .reply(answer.reply))
+                board = reduce(board, .reply(answer.reply))
                 status = "Listening"
                 onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
                                 usage: answer.usage, sinceLines: waiting.map { now.timeIntervalSince($0) }))
@@ -326,10 +339,13 @@ func percentile(_ xs: [Double], _ p: Double) -> String {
     return String(format: "%.2f", s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))])
 }
 
-func printCards(_ cards: [Card]) {
-    let (top, more) = onScreen(cards)
-    for c in top { print("    [\(c.urgency)] \(c.kind.rawValue) \(c.id)\(c.state.isPinned ? " (pinned)" : ""): \(c.text)") }
+func printBoard(_ board: Board, _ brief: Brief, elapsed: Double) {
+    let (top, more) = onScreen(board.cards)
+    for c in top { print("    [\(c.urgency)] \(c.kind.rawValue)\(c.who.isEmpty ? "" : " · \(c.who)") \(c.id)\(c.state.isPinned ? " (pinned)" : ""): \(c.text)") }
     if !more.isEmpty { print("    +\(more.count) more: " + more.map(\.id).joined(separator: ", ")) }
+    let mark: [Item.Status: String] = [.open: "○", .raised: "◐", .done: "✓"]
+    for item in board.items where item.status != .open || item.byUser { print("    \(mark[item.status]!) \(item.id): \(item.text)\(item.outcome.isEmpty ? "" : "  [\(item.outcome)]")") }
+    print("    \(callTime(brief, elapsed: elapsed, said: board.segment))")
 }
 
 /// `OpenOatsExtras --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and cards as they come,
@@ -359,13 +375,13 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
             firstToken.append(first)
             cardLag += since
             print("\(stamp()) cards in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s, \(usage.out) tokens out, in: \(usage.fresh) new, \(usage.written) cached now, \(usage.read) from cache, "
-                  + "\(since.map { String(format: "%.1f", $0) }.joined(separator: "/"))s after the lines); handled: \(reply.handled)")
-            printCards(assistant.cards)
+                  + "\(since.map { String(format: "%.1f", $0) }.joined(separator: "/"))s after the lines); handled: \(reply.handled), segment: \(reply.segment)")
+            printBoard(assistant.board, assistant.brief, elapsed: assistant.elapsed)
         case let .failed(message):
             print("\(stamp()) error: \(message)")
         }
     }
-    print("started \(t0.timeIntervalSince1970), model \(cardModel), brief \(brief.count) chars, checklist: \(checklistCards(brief).count) items")
+    print("started \(t0.timeIntervalSince1970), model \(cardModel), brief \(brief.count) chars, checklist: \(assistant.brief.checklist.count) items, \(assistant.brief.agenda.count) agenda segments, hints: \(assistant.brief.vocabulary.joined(separator: ", "))")
     // Ctrl-C stops the way closing the panel does.
     signal(SIGINT, SIG_IGN)
     let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
@@ -386,9 +402,9 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
 }
 
 /// `OpenOatsExtras --cards <brief> <transcript> [cards.json]`: one model turn on a saved transcript, to tune the prompt.
-/// The transcript has `[mm:ss] You|Them: text` lines; cards.json is `[{id, kind, text, urgency, state}]`.
+/// The transcript has `[mm:ss] You|Them: text` lines; cards.json is `[{id, kind, who, text, urgency, state}]`.
 func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
-    struct Planted: Decodable { var id: String; var kind: CardKind; var text: String; var urgency: Int; var state: String }
+    struct Planted: Decodable { var id: String; var kind: CardKind; var who: String?; var text: String; var urgency: Int; var state: String }
     guard let briefText = try? String(contentsOf: brief, encoding: .utf8), let text = try? String(contentsOf: transcript, encoding: .utf8) else {
         print("cannot read the brief or transcript"); exit(1)
     }
@@ -397,22 +413,23 @@ func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
         let seconds = m.1.split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
         return Line(speaker: Speaker(rawValue: String(m.2))!, start: seconds, text: String(m.3))
     }
-    var cards = checklistCards(briefText)
+    let parsed = Brief(briefText), elapsed = lines.last?.start ?? 0
+    var board = Board(parsed)
     if let file, let planted = try? JSONDecoder().decode([Planted].self, from: Data(contentsOf: file)) {
-        cards = planted.enumerated().map { i, p in
-            Card(id: p.id, kind: p.kind, text: p.text, urgency: p.urgency,
+        board.cards = planted.enumerated().map { i, p in
+            Card(id: p.id, kind: p.kind, who: p.who ?? "", text: p.text, urgency: p.urgency,
                  state: p.state == "pinned" ? .pinned(slot: i % topSlots) : p.state == "handled" ? .handled : .live)
         }
     }
     guard let key = apiKey() else { print("no Claude API key"); exit(1) }
     let started = Date()
     do {
-        let answer = try await askClaude(cardRequest(brief: briefText, lines: lines, cards: cards), key: key)
+        let answer = try await askClaude(cardRequest(brief: parsed, lines: lines, board: board, elapsed: elapsed), key: key)
         print(String(format: "%@: %.2fs, first token %.2fs, %d tokens out, %d lines in", cardModel, Date().timeIntervalSince(started), answer.firstToken, answer.usage.out, lines.count))
-        print("  returned: " + answer.reply.cards.map { "[\($0.urgency)] \($0.kind.rawValue) \($0.id): \($0.text)" }.joined(separator: "\n            "))
-        print("  handled: \(answer.reply.handled)")
+        print("  returned: " + answer.reply.cards.map { "[\($0.urgency)] \($0.kind.rawValue) \($0.who) \($0.id): \($0.text)" }.joined(separator: "\n            "))
+        print("  handled: \(answer.reply.handled), items: \(answer.reply.items.map { "\($0.id) \($0.status.rawValue) \($0.outcome)" }), segment: \(answer.reply.segment)")
         print("  on screen:")
-        printCards(reduce(cards, .reply(answer.reply)))
+        printBoard(reduce(board, .reply(answer.reply)), parsed, elapsed: elapsed)
         exit(0)
     } catch {
         print("error: \(error.localizedDescription)")
