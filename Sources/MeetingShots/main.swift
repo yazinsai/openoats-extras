@@ -72,12 +72,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Shows the assistant's panel while OpenOats records, independently of screenshots. A running assistant closes its own
-    /// panel when the call ends; one never started is closed here.
+    /// Shows the assistant's panel while OpenOats records, independently of screenshots. The same signal screenshots stop on
+    /// (the call ended, or OpenOats quit or crashed with its meeting still marked recording) closes the panel, which stops
+    /// the assistant.
     @available(macOS 26, *)
     func followForAssistant(_ live: URL?) {
         if live?.path != panelClosed { panelClosed = nil }
-        if let p = panel as? AssistantPanel, !assistantOn || (p.meeting.path != live?.path && p.assistant == nil) {
+        if let p = panel as? AssistantPanel, !assistantOn || p.meeting.path != live?.path {
             p.close()
         }
         guard assistantOn, panel == nil, let live, panelClosed == nil else { return }
