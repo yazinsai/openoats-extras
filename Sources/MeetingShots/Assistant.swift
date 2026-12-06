@@ -100,9 +100,10 @@ func checklistCards(_ brief: String) -> [Card] {
         .enumerated().map { Card(id: "brief-\($0.offset + 1)", kind: .checklist, text: clean(String($0.element.dropFirst(5))), urgency: 1, state: .live) }
 }
 
-/// Model text for a glance: no arrows, dashes or markdown.
+/// Model text for a glance: no arrows, dashes, markdown or stray tags like `</br>`.
 func clean(_ s: String) -> String {
-    var t = s.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
+    var t = s.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
+        .replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
     t.unicodeScalars.removeAll { "↔→←⇒—–•*#`_~".unicodeScalars.contains($0) }
     return t.split(separator: " ").joined(separator: " ")
 }
@@ -312,6 +313,6 @@ func assistantSelfTest() {
     let sent = request.split(separator: "\n").filter { $0.hasPrefix("[16:40] Them: ") }
     precondition(!request.contains("Old topic") && request.contains("- Ask about a") && sent.count == 3 && sent.allSatisfy { $0.count <= maxLineChars + 14 }
                  && sent.last!.hasSuffix("Can you start Monday?"), "window, covered list or line split wrong:\n\(request)")
-    precondition(clean("Ask Sam — re ↔ *pricing*") == "Ask Sam, re pricing", "symbols not stripped: \(clean("Ask Sam — re ↔ *pricing*"))")
+    precondition(clean("Ask Sam — re ↔ *pricing*.</br>") == "Ask Sam, re pricing.", "symbols not stripped: \(clean("Ask Sam — re ↔ *pricing*.</br>"))")
     print("assistant selftest ok")
 }
