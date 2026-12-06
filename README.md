@@ -8,7 +8,7 @@ A Mac menu bar app with extras that run alongside [OpenOats](https://github.com/
 
 Saves a screenshot of one area of the screen whenever it changes during a meeting, so AI agents get the slides, charts and shared screens as context.
 
-- **Starts and stops with OpenOats.** It watches `~/Library/Application Support/OpenOats/Meetings` and captures while a meeting's `meeting.json` says `recording`. Manual start and stop are in its menu section.
+- **Starts and stops with OpenOats.** It watches `~/Library/Application Support/OpenOats/Meetings` and captures while a meeting's `meeting.json` says `recording`. **Stop Capturing** in its menu section stops it for the rest of the call, and **Resume Capturing** picks it up again until the call ends. With no call, **Start Capturing** captures by hand.
 - **Only the area you pick.** "Set Capture Area…" lets you drag a box over where slides and shared screens appear. It applies straight away, even mid-meeting. Keep the menu bar clock out of the box, or every minute counts as a change.
 - **People are ignored.** Each frame gets a person outline (Apple's Vision, on the Mac), and that part is left out when deciding whether the screen changed. A frame that is mostly a person with hardly any text is a camera view and is never saved. Slides with a small presenter inset still are.
 - **Small text counts.** One changed word in a page of 12-point text triggers a screenshot.
@@ -17,7 +17,7 @@ Saves a screenshot of one area of the screen whenever it changes during a meetin
 
 ### Call Assistant
 
-A live helper during OpenOats calls (macOS 26). While OpenOats records, a small floating panel offers a brief box. Pasting a brief starts it: both sides of the call are transcribed on the Mac, and Claude Sonnet 5.5 keeps up to 3 short cards that help steer the call. Without a brief it does nothing and sends nothing. Closing the panel stops it for that call. The plan and the model pick are in `PLAN.md`.
+A live helper during OpenOats calls (macOS 26). While OpenOats records, a small floating panel offers a brief box. Pasting a brief starts it: both sides of the call are transcribed on the Mac, and Claude Sonnet 5.5 keeps up to 3 short cards that help steer the call. Without a brief it does nothing and sends nothing. Closing the panel, or **Stop for This Call** in its menu section, stops it for the rest of the call; **Resume for This Call** brings the panel back. The plan and the model pick are in `PLAN.md`.
 
 - **The brief.** Plain markdown. Lines starting with `- [ ]` become checklist cards from the start; the rest is background (who they are, what you want, prices, objections to expect).
 - **Cards.** Ask next, needs a reply, checklist, probe, and from your brief. The 3 most urgent show; the rest fold into "+N more" (click it to open). Click a card to dismiss it. Drag a card onto one of the top 3 to pin it there: the model never moves or clears a pinned card, and a pinned card stays until you dismiss it (a drop onto it is refused). A card clears itself when the transcript shows it was handled. A new urgent card gets a tint and one border pulse, with no sound.

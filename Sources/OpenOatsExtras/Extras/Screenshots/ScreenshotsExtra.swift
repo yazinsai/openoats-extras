@@ -29,6 +29,7 @@ final class ScreenshotsExtra: NSObject, Extra {
 
     var status: String {
         if let s = session { return "Screenshots: capturing, \(s.count) so far" }
+        if declined != nil, !busy { return "Screenshots: stopped for this call" }
         return "Screenshots: " + (busy ? "cleaning up…" : (note.isEmpty ? "idle" : note))
     }
 
@@ -55,7 +56,7 @@ final class ScreenshotsExtra: NSObject, Extra {
     func menuItems() -> [NSMenuItem] {
         let area = region.map { " (\(Int($0.rect.width))×\(Int($0.rect.height)))" } ?? " (whole screen)"
         return [
-            (session == nil ? "Start Capturing" : "Stop Capturing", #selector(toggle)),
+            (session != nil ? "Stop Capturing" : declined != nil ? "Resume Capturing" : "Start Capturing", #selector(toggle)),
             ("Set Capture Area…" + area, #selector(setArea)),
             ("Open Last Screenshots", defaults.string(forKey: "lastDir") == nil ? nil : #selector(openLast)),
         ].map { title, action in
@@ -112,10 +113,13 @@ final class ScreenshotsExtra: NSObject, Extra {
         if let s = session {
             if s.auto { declined = s.dir.deletingLastPathComponent().path }
             stop()
+        } else if let live = liveOpenOatsMeeting() {
+            declined = nil  // back on for this call, and it stops when the call ends
+            start(dir: shotsDir(in: live), auto: true)
         } else {
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("OpenOats Extras/\(shotNameFormat.string(from: Date()))")
-            start(dir: liveOpenOatsMeeting().map(shotsDir) ?? dir, auto: false)
+            start(dir: dir, auto: false)
         }
     }
 

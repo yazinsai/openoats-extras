@@ -20,7 +20,9 @@ final class CallAssistantExtra: NSObject, Extra {
     init(screenshots: ScreenshotsExtra) { self.screenshots = screenshots }
 
     var status: String {
-        guard #available(macOS 26, *), let p = panel as? AssistantPanel else { return "Call Assistant: waiting for an OpenOats call" }
+        guard #available(macOS 26, *), let p = panel as? AssistantPanel else {
+            return "Call Assistant: " + (panelClosed == nil ? "waiting for an OpenOats call" : "stopped for this call")
+        }
         return "Call Assistant: " + (p.assistant?.status ?? "waiting for a brief")
     }
 
@@ -49,9 +51,26 @@ final class CallAssistantExtra: NSObject, Extra {
     }
 
     func menuItems() -> [NSMenuItem] {
-        let i = NSMenuItem(title: hasAPIKey() ? "Claude API Key Saved (Change…)" : "Set Claude API Key…", action: #selector(setKey), keyEquivalent: "")
-        i.target = self
-        return [i]
+        var items: [(String, Selector)] = []
+        if panel != nil {
+            items.append(("Stop for This Call", #selector(stopForCall)))
+        } else if panelClosed != nil {
+            items.append(("Resume for This Call", #selector(resumeForCall)))
+        }
+        items.append((hasAPIKey() ? "Claude API Key Saved (Change…)" : "Set Claude API Key…", #selector(setKey)))
+        return items.map { title, action in
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            return i
+        }
+    }
+
+    /// Same as closing the panel: nothing more goes to Claude for this call.
+    @objc func stopForCall() { panel?.close() }
+
+    @objc func resumeForCall() {
+        panelClosed = nil
+        meetingChanged(liveOpenOatsMeeting())
     }
 
     func quit() async {}
