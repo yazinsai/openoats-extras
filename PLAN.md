@@ -55,7 +55,6 @@ Measured on a replay of a real 87-minute call. Each row is 3 points in the call 
   - Qwen 3.8 Flash: too slow.
   - Sonnet 5.5: best quality, but 4.3 s and $8.50 per hour.
   - The CLI proxy: weekly limits hit mid-test, it only works on this Mac, and there's a risk to subscription accounts.
-- **Key.** An OpenRouter key stored in the Keychain from the menu. The keys in local `.env` files are dead. A working OpenRouter key is in the `postwriter` app config on `dokku-server`, but a dedicated key for this app is cleaner.
 
 What the prompt and app must do, from the test:
 
