@@ -20,7 +20,7 @@ A live helper for OpenOats calls, built into MeetingShots. While OpenOats record
   - A card clears itself when the transcript shows it's handled, or with a click.
   - A new urgent card gets a silent highlight and one border pulse. No sound, no notification.
 - **Speed.** A card shows about 3–5 s after a sentence ends.
-- **Panel.** Floating, always on top, non-activating, `sharingType = .none`, so it never shows in screen shares or in MeetingShots' own screenshots.
+- **Panel.** Floating, always on top, non-activating, `sharingType = .none`. On macOS 26.6 that hides it from screen capture (tested). MeetingShots' own screenshots also leave out its own windows. Other apps' screen sharing on macOS 15 is untested.
 - **Model.** A cloud model you already pay for, chosen by replaying a real past call. See [Model](#model).
 - **Saved files.** `<meeting>/assistant/brief.md` and `transcript.md`. No recap.
 
