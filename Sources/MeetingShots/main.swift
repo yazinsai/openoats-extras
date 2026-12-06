@@ -27,6 +27,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var busy = false
     var note = ""                 // last outcome, shown at the top of the menu
     var declined: String?         // path of a live meeting the user stopped by hand, so we do not restart it
+    var panel: NSPanel?           // the Call Assistant panel (an AssistantPanel, macOS 26)
+    var panelClosed: String?      // path of a live meeting whose panel the user closed
 
     var region: Region? {
         get { defaults.data(forKey: "region").flatMap { try? JSONDecoder().decode(Region.self, from: $0) } }
@@ -36,19 +38,31 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         get { defaults.object(forKey: "follow") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "follow") }
     }
+    var assistantOn: Bool {
+        get { defaults.bool(forKey: "assistant") }
+        set { defaults.set(newValue, forKey: "assistant") }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        // Never shown (menu bar app), but without it Cmd+V and friends do nothing in the brief box and key field.
+        let edit = NSMenu(title: "Edit")
+        for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        NSApp.mainMenu = NSMenu()
+        NSApp.mainMenu!.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         refreshIcon()
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.followOpenOats() }
     }
 
     func followOpenOats() {
-        guard follow, !busy else { return }
         let live = liveOpenOatsMeeting()
+        if #available(macOS 26, *) { followForAssistant(live) }
+        guard follow, !busy else { return }
         if live?.path != declined { declined = nil }
         let target = live.map(shotsDir)
         if let s = session {
@@ -56,6 +70,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if let target, declined == nil {
             start(dir: target, auto: true)
         }
+    }
+
+    /// Shows the assistant's panel while OpenOats records, independently of screenshots. A running assistant closes its own
+    /// panel when the call ends; one never started is closed here.
+    @available(macOS 26, *)
+    func followForAssistant(_ live: URL?) {
+        if live?.path != panelClosed { panelClosed = nil }
+        if let p = panel as? AssistantPanel, !assistantOn || (p.meeting.path != live?.path && p.assistant == nil) {
+            p.close()
+        }
+        guard assistantOn, panel == nil, let live, panelClosed == nil else { return }
+        let p = AssistantPanel(meeting: live)
+        p.onClose = { [weak self] in
+            self?.panelClosed = live.path
+            self?.panel = nil
+        }
+        panel = p
+        p.orderFrontRegardless()
     }
 
     func start(dir: URL, auto: Bool) {
@@ -122,6 +154,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Start and Stop with OpenOats", #selector(toggleFollow), on: follow)
         add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
+        if #available(macOS 26, *) {
+            add("Call Assistant", #selector(toggleAssistant), on: assistantOn)
+        } else {
+            add("Call Assistant (needs macOS 26)", nil)
+        }
+        add("Set Claude API Key…", #selector(setKey))
+        menu.addItem(.separator())
         add("Quit MeetingShots", #selector(quit))
     }
 
@@ -149,6 +188,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func toggleFollow() { follow.toggle() }
+
+    @objc func toggleAssistant() {
+        assistantOn.toggle()
+        panelClosed = nil
+        followOpenOats()
+    }
+
+    @objc func setKey() {
+        let alert = NSAlert()
+        alert.messageText = "Claude API Key"
+        alert.informativeText = "The Call Assistant sends the brief and the call transcript to Claude to make its cards. The key is kept in your login Keychain."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        note = setAPIKey(key) ? "Claude API key saved" : "Could not save the Claude API key"
+    }
 
     @objc func toggleLogin() {
         do {

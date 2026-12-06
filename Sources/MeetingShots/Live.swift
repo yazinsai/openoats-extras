@@ -153,6 +153,7 @@ final class CallAssistant {
     private var unsent: [Date] = []  // when each line not yet sent to the model was finalised
     private var watch: Timer?
     private var transcript: FileHandle?
+    private var awake: NSObjectProtocol?
 
     init(meeting: URL, brief: String) {
         self.meeting = meeting
@@ -173,6 +174,14 @@ final class CallAssistant {
         if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
         transcript = try? FileHandle(forWritingTo: file)
         _ = try? transcript?.seekToEnd()
+        // Set first, so the call ending always closes things down, even if transcription never started.
+        watch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !isRecording(self.meeting) else { return }
+                self.watch?.invalidate()
+                Task { await self.stop() }
+            }
+        }
 
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
             return fail("English speech recognition is not available on this Mac")
@@ -186,15 +195,10 @@ final class CallAssistant {
         } catch {
             return fail("Could not start transcription: \(error.localizedDescription)")
         }
+        // Without this macOS naps a menu bar app, and lines and cards land seconds late.
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Call Assistant")
         status = apiKey() == nil ? "No Claude API key: use Set Claude API Key… in the menu" : "Listening"
         onChange?()
-        watch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, !isRecording(self.meeting) else { return }
-                self.watch?.invalidate()
-                Task { await self.stop() }
-            }
-        }
     }
 
     /// Finishes transcribing what was recorded, waits for the last model turn, and closes the transcript.
@@ -205,8 +209,9 @@ final class CallAssistant {
         while asking { try? await Task.sleep(nanoseconds: 100_000_000) }
         try? transcript?.close()
         transcript = nil
+        awake.map(ProcessInfo.processInfo.endActivity)
+        awake = nil
         done = true
-        status = "Call ended"
         onChange?()
     }
 
