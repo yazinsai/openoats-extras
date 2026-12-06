@@ -59,7 +59,7 @@ final class AssistantPanel: NSPanel {
         refresh()
         if let screen = NSScreen.main?.visibleFrame { setFrameTopLeftPoint(NSPoint(x: screen.maxX - panelWidth - 20, y: screen.maxY - 20)) }
         // Test hook: a brief file "pasted" on open, for checks on a Mac nobody is at.
-        if let file = testHooks["MEETINGSHOTS_TEST_BRIEF"], let text = try? String(contentsOfFile: file, encoding: .utf8) {
+        if let file = testHooks["OPENOATS_EXTRAS_TEST_BRIEF"], let text = try? String(contentsOfFile: file, encoding: .utf8) {
             DispatchQueue.main.async { self.begin(with: text) }
         }
     }
@@ -96,7 +96,7 @@ final class AssistantPanel: NSPanel {
         status.isHidden = ["", "Listening", "Starting…"].contains(message)
         fit()
         // Test hook: screen capture can't see this panel (sharingType .none), so it can draw itself to a PNG.
-        if let path = testHooks["MEETINGSHOTS_TEST_SNAPSHOT"], let view = contentView {
+        if let path = testHooks["OPENOATS_EXTRAS_TEST_SNAPSHOT"], let view = contentView {
             view.layoutSubtreeIfNeeded()
             if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)

@@ -2,14 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.yazinsai.meetingshots</string>
-    <key>CFBundleName</key><string>MeetingShots</string>
-    <key>CFBundleExecutable</key><string>MeetingShots</string>
+    <key>CFBundleIdentifier</key><string>com.yazinsai.openoats-extras</string>
+    <key>CFBundleName</key><string>OpenOatsExtras</string>
+    <key>CFBundleDisplayName</key><string>OpenOats Extras</string>
+    <key>CFBundleExecutable</key><string>OpenOatsExtras</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
-    <key>NSScreenCaptureUsageDescription</key><string>MeetingShots saves a screenshot of the area you chose whenever it changes during a meeting.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>OpenOats Extras saves a screenshot of the area you chose whenever it changes during a meeting.</string>
 </dict>
 </plist>

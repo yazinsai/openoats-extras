@@ -113,7 +113,7 @@ final class ScreenshotsExtra: NSObject, Extra {
             stop()
         } else {
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("MeetingShots/\(shotNameFormat.string(from: Date()))")
+                .appendingPathComponent("OpenOats Extras/\(shotNameFormat.string(from: Date()))")
             start(dir: liveOpenOatsMeeting().map(shotsDir) ?? dir, auto: false)
         }
     }

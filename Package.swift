@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "MeetingShots",
+    name: "OpenOatsExtras",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "MeetingShots", path: "Sources/MeetingShots")]
+    targets: [.executableTarget(name: "OpenOatsExtras", path: "Sources/OpenOatsExtras")]
 )

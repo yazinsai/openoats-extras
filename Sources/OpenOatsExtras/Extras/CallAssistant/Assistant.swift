@@ -3,7 +3,7 @@ import Security
 
 // The Call Assistant's data and its one model turn. Tailing and transcription are in Live.swift, the panel in Panel.swift.
 
-let cardModel = ProcessInfo.processInfo.environment["MEETINGSHOTS_MODEL"] ?? "claude-sonnet-5-5"
+let cardModel = ProcessInfo.processInfo.environment["OPENOATS_EXTRAS_MODEL"] ?? "claude-sonnet-5-5"
 let transcriptWindow = 15.0 * 60  // seconds of transcript sent each turn; older topics live on in "covered so far"
 let maxLineChars = 400             // longer lines are split at sentence ends before sending
 let topSlots = 3                   // cards on screen; the rest fold into "+N more"
@@ -282,10 +282,10 @@ func askClaude(_ parts: [String], key: String, model: String = cardModel) async 
     return (reply, firstToken, usage)
 }
 
-// MARK: - API key (login Keychain, service MeetingShots, account anthropic)
+// MARK: - API key (login Keychain, service "OpenOats Extras", account anthropic)
 
 private let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                       kSecAttrService as String: "MeetingShots", kSecAttrAccount as String: "anthropic"]
+                                       kSecAttrService as String: "OpenOats Extras", kSecAttrAccount as String: "anthropic"]
 
 /// ANTHROPIC_API_KEY wins so headless runs from a terminal skip the Keychain prompt an unsigned build gets.
 func apiKey() -> String? {
@@ -304,7 +304,7 @@ func setAPIKey(_ key: String) -> Bool {
     return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
 }
 
-// MARK: - Self-check (part of `MeetingShots --selftest`)
+// MARK: - Self-check (part of `OpenOatsExtras --selftest`)
 
 func assistantSelfTest() {
     func item(_ id: String, _ urgency: Int, kind: CardKind = .askNext) -> Reply.Item { .init(id: id, kind: kind, text: "Ask about \(id)", urgency: urgency) }

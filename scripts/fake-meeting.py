@@ -2,7 +2,7 @@
 """A made-up sales call written into a stand-in OpenOats meeting folder in real time, for testing the Call Assistant.
 
     scripts/fake-meeting.py [meetings-dir] [--lead-in SECONDS]
-    scripts/fake-meeting.py --score <meeting-dir> <output of MeetingShots --assist>
+    scripts/fake-meeting.py --score <meeting-dir> <output of OpenOatsExtras --assist>
 
 Makes <meetings-dir>/<now>-fake-call/ with meeting.json (state: recording), then appends both voices to mic.pcm ("You")
 and system.pcm ("Them") as raw 16 kHz mono Int16, 50 ms at a time, the way OpenOats does. At the end the state becomes
@@ -92,7 +92,7 @@ def main():
     if args[:1] == ["--score"]:
         return score(args[1], args[2])
     lead_in = float(args[args.index("--lead-in") + 1]) if "--lead-in" in args else 5
-    root = args[0] if args and not args[0].startswith("--") else os.path.join(tempfile.gettempdir(), "meetingshots-fake")
+    root = args[0] if args and not args[0].startswith("--") else os.path.join(tempfile.gettempdir(), "openoats-extras-fake")
     meeting = os.path.join(root, datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-fake-call")
     os.makedirs(meeting)
     with open(os.path.join(root, "fake-brief.md"), "w") as f:

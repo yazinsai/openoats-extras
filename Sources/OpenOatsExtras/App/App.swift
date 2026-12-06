@@ -19,8 +19,8 @@ import ServiceManagement
 
 let defaults = UserDefaults.standard
 let openOatsBundleID = "com.openoats.app"
-// MEETINGSHOTS_MEETINGS_DIR points the app at a stand-in folder for testing.
-let openOatsMeetings = ProcessInfo.processInfo.environment["MEETINGSHOTS_MEETINGS_DIR"].map { URL(fileURLWithPath: $0) }
+// OPENOATS_EXTRAS_MEETINGS_DIR points the app at a stand-in folder for testing.
+let openOatsMeetings = ProcessInfo.processInfo.environment["OPENOATS_EXTRAS_MEETINGS_DIR"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenOats/Meetings")
 
 func isRecording(_ meeting: URL) -> Bool {
@@ -31,7 +31,7 @@ func isRecording(_ meeting: URL) -> Bool {
 
 /// The folder of the meeting OpenOats is recording right now, if any. A stand-in folder needs no OpenOats running.
 func liveOpenOatsMeeting() -> URL? {
-    guard ProcessInfo.processInfo.environment["MEETINGSHOTS_MEETINGS_DIR"] != nil
+    guard ProcessInfo.processInfo.environment["OPENOATS_EXTRAS_MEETINGS_DIR"] != nil
             || !NSRunningApplication.runningApplications(withBundleIdentifier: openOatsBundleID).isEmpty,
           let newest = (try? FileManager.default.contentsOfDirectory(at: openOatsMeetings, includingPropertiesForKeys: nil))?
               .filter(\.hasDirectoryPath).max(by: { $0.lastPathComponent < $1.lastPathComponent }),
@@ -81,7 +81,7 @@ func liveOpenOatsMeeting() -> URL? {
 
     func refreshIcon() {
         let name = extras.contains { isOn($0) && $0.recording } ? "record.circle.fill" : "camera.viewfinder"
-        item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "MeetingShots")
+        item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "OpenOats Extras")
     }
 
     // MARK: Menu
@@ -101,7 +101,7 @@ func liveOpenOatsMeeting() -> URL? {
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit MeetingShots", action: #selector(quit), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Quit OpenOats Extras", action: #selector(quit), keyEquivalent: "").target = self
     }
 
     @objc func toggleLogin() {

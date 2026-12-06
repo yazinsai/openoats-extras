@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build, sign, notarize and install MeetingShots.
-#   ./build.sh                 -> dist/MeetingShots.app, installed to /Applications
+# Build, sign, notarize and install OpenOats Extras.
+#   ./build.sh                 -> "dist/OpenOats Extras.app", installed to /Applications
 #   SKIP_NOTARIZE=1 ./build.sh
 # Reads .env: APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_KEY_PATH (App Store Connect API key).
 set -euo pipefail
@@ -11,17 +11,18 @@ SIGN_ID="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -
 [[ -n "$SIGN_ID" ]] || { echo "no Developer ID Application identity in the keychain" >&2; exit 1; }
 
 swift build -c release
-APP=dist/MeetingShots.app
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
-cp .build/release/MeetingShots "$APP/Contents/MacOS/"
+APP="dist/OpenOats Extras.app"
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp .build/release/OpenOatsExtras "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
+cp assets/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 if [[ "${SKIP_NOTARIZE:-0}" != "1" ]]; then
   KEY="${APPLE_API_KEY_PATH/#\~/$HOME}"
   [[ -d "$KEY" ]] && KEY="$KEY/AuthKey_${APPLE_API_KEY_ID}.p8"
-  ZIP=dist/MeetingShots-notarize.zip
+  ZIP=dist/OpenOatsExtras-notarize.zip
   rm -f "$ZIP"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   xcrun notarytool submit "$ZIP" --key "$KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
@@ -31,8 +32,9 @@ if [[ "${SKIP_NOTARIZE:-0}" != "1" ]]; then
 fi
 
 if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
-  pkill -x MeetingShots 2>/dev/null || true
-  rm -rf /Applications/MeetingShots.app
-  ditto "$APP" /Applications/MeetingShots.app
-  echo "Installed /Applications/MeetingShots.app"
+  pkill -x OpenOatsExtras 2>/dev/null || true
+  pkill -x MeetingShots 2>/dev/null || true  # the app's old name
+  rm -rf "/Applications/OpenOats Extras.app" /Applications/MeetingShots.app
+  ditto "$APP" "/Applications/OpenOats Extras.app"
+  echo "Installed /Applications/OpenOats Extras.app"
 fi

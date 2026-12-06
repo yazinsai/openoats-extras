@@ -24,7 +24,7 @@ if args.contains("--selftest") {
     let result = process(URL(fileURLWithPath: args[i + 1]))
     print("\(result.kept) kept, \(result.dropped) removed")
 } else if let i = args.firstIndex(of: "--capture"), i + 2 < args.count, let seconds = Double(args[i + 2]) {
-    // Headless run for testing: MeetingShots --capture <dir> <seconds> [x y w h]
+    // Headless run for testing: OpenOatsExtras --capture <dir> <seconds> [x y w h]
     let nums = args.dropFirst(i + 3).compactMap(Double.init)
     let region = nums.count == 4 ? Region(displayID: CGMainDisplayID(), rect: CGRect(x: nums[0], y: nums[1], width: nums[2], height: nums[3])) : nil
     let session = Session(dir: URL(fileURLWithPath: args[i + 1]), auto: false)

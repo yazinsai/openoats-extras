@@ -19,7 +19,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
     let auto: Bool
     var onStreamDied: (() -> Void)?
 
-    private let queue = DispatchQueue(label: "com.yazinsai.meetingshots.capture")
+    private let queue = DispatchQueue(label: "com.yazinsai.openoats-extras.capture")
     private var stream: SCStream?
     private var lastSaved: Thumb?
     /// `since`: when the screen started changing. `at`: when this exact picture appeared, which names the file.
@@ -61,7 +61,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
     private func setup(_ region: Region?) async throws -> (SCContentFilter, SCStreamConfiguration) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == region?.displayID }) ?? content.displays.first else {
-            throw NSError(domain: "MeetingShots", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
+            throw NSError(domain: "OpenOatsExtras", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
         }
         // Leave out our own windows (the Call Assistant panel). ScreenCaptureKit only lists an app that has a window open,
         // so the panel opening mid-capture calls update(region:) to rebuild this filter.
@@ -133,7 +133,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        NSLog("MeetingShots: capture stopped: \(error.localizedDescription)")
+        NSLog("OpenOats Extras: capture stopped: \(error.localizedDescription)")
         DispatchQueue.main.async { self.onStreamDied?() }
     }
 }

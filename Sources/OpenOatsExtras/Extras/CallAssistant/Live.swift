@@ -13,7 +13,7 @@ let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, 
 final class Track: @unchecked Sendable {
     let url: URL
     let speaker: Speaker
-    private let queue = DispatchQueue(label: "com.yazinsai.meetingshots.track")
+    private let queue = DispatchQueue(label: "com.yazinsai.openoats-extras.track")
     private var handle: FileHandle?
     private var watchers: [DispatchSourceProtocol] = []
     private var offset: UInt64                       // bytes read so far, always even
@@ -54,7 +54,7 @@ final class Track: @unchecked Sendable {
                     await heard(result, self.base + result.range.start.seconds, self.arrival(of: self.base + result.range.end.seconds))
                 }
             } catch {
-                NSLog("MeetingShots: transcriber stopped: \(error.localizedDescription)")
+                NSLog("OpenOats Extras: transcriber stopped: \(error.localizedDescription)")
             }
         }
         try await analyzer.start(inputSequence: inputs)
@@ -253,7 +253,7 @@ final class CallAssistant {
             do {
                 try transcript?.write(contentsOf: Data("[\(clock(line.start))] \(speaker.rawValue): \(text)\n".utf8))
             } catch {  // a full disk: stop writing the transcript, keep everything else running
-                NSLog("MeetingShots: transcript.md no longer written: \(error.localizedDescription)")
+                NSLog("OpenOats Extras: transcript.md no longer written: \(error.localizedDescription)")
                 try? transcript?.close()
                 transcript = nil
             }
@@ -301,7 +301,7 @@ final class CallAssistant {
 @available(macOS 26, *)
 @MainActor
 func lifecycleSelfTest() async {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meetingshots-lifecycle-\(UUID().uuidString)")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("openoats-extras-lifecycle-\(UUID().uuidString)")
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     DispatchQueue.main.asyncAfter(deadline: .now() + 60) { preconditionFailure("lifecycle selftest never reached stopped") }
     let a = CallAssistant(meeting: dir, brief: "B")
@@ -332,7 +332,7 @@ func printCards(_ cards: [Card]) {
     if !more.isEmpty { print("    +\(more.count) more: " + more.map(\.id).joined(separator: ", ")) }
 }
 
-/// `MeetingShots --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and cards as they come,
+/// `OpenOatsExtras --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and cards as they come,
 /// and the measured delays when the meeting stops recording. `scripts/fake-meeting.py --score` times the output against speech.
 @available(macOS 26, *)
 @MainActor
@@ -385,7 +385,7 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     exit(0)
 }
 
-/// `MeetingShots --cards <brief> <transcript> [cards.json]`: one model turn on a saved transcript, to tune the prompt.
+/// `OpenOatsExtras --cards <brief> <transcript> [cards.json]`: one model turn on a saved transcript, to tune the prompt.
 /// The transcript has `[mm:ss] You|Them: text` lines; cards.json is `[{id, kind, text, urgency, state}]`.
 func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
     struct Planted: Decodable { var id: String; var kind: CardKind; var text: String; var urgency: Int; var state: String }

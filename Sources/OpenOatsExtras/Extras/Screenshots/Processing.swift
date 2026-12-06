@@ -197,7 +197,7 @@ private func meetingStart(for dir: URL) -> Date? {
     return ISO8601DateFormatter().date(from: started)
 }
 
-// MARK: - Self-check (`MeetingShots --selftest`)
+// MARK: - Self-check (`OpenOatsExtras --selftest`)
 
 private func slide(_ lines: [String], noise: Bool = false, small: Bool = false) -> CGImage {
     let size = NSSize(width: 1600, height: 900)
@@ -221,7 +221,7 @@ private func slide(_ lines: [String], noise: Bool = false, small: Bool = false) 
 }
 
 func selfTest() {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meetingshots-selftest-\(UUID().uuidString)/screenshots")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("openoats-extras-selftest-\(UUID().uuidString)/screenshots")
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let a = ["Quarterly revenue", "North region grew 12 percent", "South region fell 3 percent"]
     let b = ["Hiring plan", "Four engineers by March", "Two designers by June"]
