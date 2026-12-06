@@ -38,10 +38,10 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 
 ## Check
 
-- `swift build && .build/debug/MeetingShots --selftest` checks change detection and the cleanup step on generated slides, and the assistant's card rules (ordering, pinning, handled and dismissed cards, the transcript window, long-line splitting, symbol stripping).
+- `swift build && .build/debug/MeetingShots --selftest` checks change detection and the cleanup step on generated slides, and the assistant's card rules (ordering, pinning, handled and dismissed cards, the transcript window, long-line splitting, symbol stripping), its backoff after failed requests, and that a stop during start-up is final.
 - `MeetingShots --capture <dir> <seconds> [x y w h]` runs a capture without the menu bar.
 - `MeetingShots --process <dir>` reruns the cleanup step on a folder.
-- `MeetingShots --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines and cards as they come, and the measured delays when it stops.
+- `MeetingShots --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines, request starts and cards as they come, and the measured delays when it stops. Ctrl-C stops it the way closing the panel does.
 - `MeetingShots --cards <brief> <transcript> [cards.json]` runs one card turn on a saved transcript, for tuning the prompt.
 - `scripts/fake-meeting.py <meetings dir>` plays a made-up sales call into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` times words, lines and cards against when each turn was spoken.
 - `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `MEETINGSHOTS_MODEL` the model.
