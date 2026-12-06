@@ -130,6 +130,7 @@ final class Track: @unchecked Sendable {
 enum LiveEvent {
     case volatile(Speaker, String)
     case line(Line, sinceSpeechEnd: Double?)
+    case asking(newLines: Int)
     case cards(Reply, seconds: Double, firstToken: Double, outTokens: Int, sinceLines: [Double])
     case failed(String)
 }
@@ -248,6 +249,7 @@ final class CallAssistant {
         unsent = []
         let request = cardRequest(brief: brief, lines: lines, cards: cards)
         let sent = Date()
+        onEvent?(.asking(newLines: waiting.count))
         Task {
             do {
                 let answer = try await askClaude(request, key: key)
@@ -300,6 +302,8 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
         case let .line(line, lag):
             if let lag { lineLag.append(lag) }
             print("\(stamp()) \(line.speaker.rawValue) = [\(clock(line.start))] \(line.text)\(lagText(lag))")
+        case let .asking(n):
+            print("\(stamp()) request sent (\(n) new lines)")
         case let .cards(reply, seconds, first, out, since):
             turn.append(seconds)
             firstToken.append(first)
@@ -312,8 +316,14 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
         }
     }
     print("started \(t0.timeIntervalSince1970), model \(cardModel), brief \(brief.count) chars, checklist: \(checklistCards(brief).count) items")
+    // Ctrl-C stops the way closing the panel does.
+    signal(SIGINT, SIG_IGN)
+    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    interrupt.setEventHandler { print("\(stamp()) stopping (Ctrl-C)"); Task { await assistant.stop() } }
+    interrupt.resume()
     await assistant.start()
     while !assistant.done { try? await Task.sleep(nanoseconds: 200_000_000) }
+    interrupt.cancel()
     print("""
     measured (seconds)            n    p50    p90
     speech end -> final line     \(lineLag.count)  \(percentile(lineLag, 0.5))  \(percentile(lineLag, 0.9))
