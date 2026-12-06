@@ -39,9 +39,10 @@ func liveOpenOatsMeeting() -> URL? {
     return newest
 }
 
-@MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let extras: [any Extra]
+    var store: NSWindow?
 
     override init() {
         let screenshots = ScreenshotsExtra()
@@ -52,6 +53,7 @@ func liveOpenOatsMeeting() -> URL? {
     func isOn(_ extra: any Extra) -> Bool { extra.unavailable == nil && defaults.bool(forKey: "extra.\(extra.id)") }
 
     func set(_ extra: any Extra, on: Bool) {
+        objectWillChange.send()
         defaults.set(on, forKey: "extra.\(extra.id)")
         if !on { extra.turnedOff() }
         poll()
@@ -71,6 +73,7 @@ func liveOpenOatsMeeting() -> URL? {
         for extra in extras { extra.onChange = { [weak self] in self?.refreshIcon() } }
         refreshIcon()
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
+        if !extras.contains(where: isOn) { openStore() }
     }
 
     func poll() {
@@ -80,8 +83,10 @@ func liveOpenOatsMeeting() -> URL? {
     }
 
     func refreshIcon() {
-        let name = extras.contains { isOn($0) && $0.recording } ? "record.circle.fill" : "camera.viewfinder"
-        item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "OpenOats Extras")
+        let recording = extras.contains { isOn($0) && $0.recording }
+        let image = recording ? NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)! : logoImage(size: 18)
+        image.accessibilityDescription = recording ? "OpenOats Extras, recording" : "OpenOats Extras"
+        item.button?.image = image
     }
 
     // MARK: Menu
@@ -97,6 +102,7 @@ func liveOpenOatsMeeting() -> URL? {
             extra.menuItems().forEach(menu.addItem)
         }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Browse Extras…", action: #selector(openStore), keyEquivalent: "").target = self
         let login = menu.addItem(withTitle: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
