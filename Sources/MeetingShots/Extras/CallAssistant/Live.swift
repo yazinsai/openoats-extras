@@ -7,12 +7,6 @@ import Speech
 /// OpenOats' live tracks: raw 16 kHz mono little-endian Int16 (ADR 0004, "Reading a Meeting while it records").
 let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
 
-func isRecording(_ meeting: URL) -> Bool {
-    guard let data = try? Data(contentsOf: meeting.appendingPathComponent("meeting.json")),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-    return json["state"] as? String == "recording"
-}
-
 /// One growing track file fed to its own transcriber, starting from where the file ends now.
 /// Sendable by hand: file state is touched only on `queue`, the rest is set in `start` before reading begins.
 @available(macOS 26, *)
