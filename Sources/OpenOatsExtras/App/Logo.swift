@@ -1,25 +1,19 @@
 import AppKit
 
-/// The logo from assets/logo.svg as a template image: the OpenOats outer ring with a plus where the inner ring was.
-/// Drawn in the SVG's 1024 coordinates, framed on the ring (172…852) with a little margin.
+/// The logo as a template image: OpenOats' menu bar glyph (same canvas, outer ring and stroke) with a plus where its
+/// inner ring is, so the two sit side by side at the same size and weight. `size` is the width; 18 is the menu bar.
 func logoImage(size: CGFloat) -> NSImage {
-    let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
-        let frame = NSAffineTransform()
-        frame.scale(by: size / 740)
-        frame.translateX(by: -142, yBy: -142)
-        frame.concat()
+    let image = NSImage(size: NSSize(width: size, height: size * 16 / 18), flipped: false) { _ in
+        let scale = NSAffineTransform()
+        scale.scale(by: size / 18)
+        scale.concat()
         NSColor.black.set()
-        let ring = NSBezierPath(ovalIn: NSRect(x: 213, y: 213, width: 598, height: 598))
-        ring.lineWidth = 88
+        let ring = NSBezierPath(ovalIn: NSRect(x: 2.25, y: 1.25, width: 13.5, height: 13.5))
+        ring.lineWidth = 1.5
         ring.stroke()
-        let plus = NSBezierPath()
-        plus.move(to: NSPoint(x: 512, y: 362))
-        plus.line(to: NSPoint(x: 512, y: 662))
-        plus.move(to: NSPoint(x: 362, y: 512))
-        plus.line(to: NSPoint(x: 662, y: 512))
-        plus.lineWidth = 88
-        plus.lineCapStyle = .round
-        plus.stroke()
+        // Same span as OpenOats' inner ring (5.5 wide plus its stroke).
+        NSRect(x: 8.25, y: 4.5, width: 1.5, height: 7).fill()
+        NSRect(x: 5.5, y: 7.25, width: 7, height: 1.5).fill()
         return true
     }
     image.isTemplate = true
