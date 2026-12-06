@@ -1,0 +1,355 @@
+import AVFAudio
+import Foundation
+import Speech
+
+// The live side of the Call Assistant: tail OpenOats' growing tracks, transcribe them on the Mac, and ask for cards.
+
+/// OpenOats' live tracks: raw 16 kHz mono little-endian Int16 (ADR 0004, "Reading a Meeting while it records").
+let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+
+func isRecording(_ meeting: URL) -> Bool {
+    guard let data = try? Data(contentsOf: meeting.appendingPathComponent("meeting.json")),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+    return json["state"] as? String == "recording"
+}
+
+/// One growing track file fed to its own transcriber, starting from where the file ends now.
+/// Sendable by hand: file state is touched only on `queue`, the rest is set in `start` before reading begins.
+@available(macOS 26, *)
+final class Track: @unchecked Sendable {
+    let url: URL
+    let speaker: Speaker
+    private let queue = DispatchQueue(label: "com.yazinsai.meetingshots.track")
+    private var handle: FileHandle?
+    private var watchers: [DispatchSourceProtocol] = []
+    private var offset: UInt64                       // bytes read so far, always even
+    private let base: Double                         // where in the recording reading started; the transcriber counts from here
+    private var bufferFormat = pcmFormat
+    private var arrivals: [(end: Double, at: Date)] = []  // when each stretch of audio was read, to time results
+    private let (inputs, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
+    private let transcriber: SpeechTranscriber
+    private let analyzer: SpeechAnalyzer
+    private var converter: AVAudioConverter?
+    private var results: Task<Void, Never>?
+
+    init(url: URL, speaker: Speaker, locale: Locale) {
+        self.url = url
+        self.speaker = speaker
+        offset = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0) & ~1
+        base = Double(offset / 2) / 16000
+        transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
+                                        attributeOptions: [.audioTimeRange])
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+    }
+
+    /// `heard` gets each volatile and final result, its start in the recording, and when its last audio was read off disk.
+    func start(heard: @escaping @MainActor (SpeechTranscriber.Result, Double, Date?) -> Void) async throws {
+        if await AssetInventory.status(forModules: [transcriber]) < .installed {
+            try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall()
+        }
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) ?? pcmFormat
+        if format.sampleRate == 16000, format.commonFormat == .pcmFormatInt16, format.channelCount == 1 {
+            bufferFormat = format  // the usual case: hand the file's samples over as they are
+        } else {
+            converter = AVAudioConverter(from: pcmFormat, to: format)
+        }
+        try await analyzer.prepareToAnalyze(in: format)
+        results = Task { [transcriber] in
+            do {
+                for try await result in transcriber.results {
+                    await heard(result, self.base + result.range.start.seconds, self.arrival(of: self.base + result.range.end.seconds))
+                }
+            } catch {
+                NSLog("MeetingShots: transcriber stopped: \(error.localizedDescription)")
+            }
+        }
+        try await analyzer.start(inputSequence: inputs)
+        queue.async { self.read() }
+        let poll = DispatchSource.makeTimerSource(queue: queue)  // fallback if a file event is missed
+        poll.schedule(deadline: .now() + 1, repeating: 1)
+        poll.setEventHandler { [weak self] in self?.read() }
+        poll.resume()
+        queue.sync { watchers.append(poll) }
+    }
+
+    /// Reads what's left, then lets the transcriber finalise everything it heard.
+    func finish() async {
+        queue.sync {
+            read()
+            watchers.forEach { $0.cancel() }
+            watchers = []
+        }
+        input.finish()
+        try? await analyzer.finalizeAndFinishThroughEndOfInput()
+        await results?.value
+    }
+
+    private func read() {
+        if handle == nil {
+            guard let h = try? FileHandle(forReadingFrom: url) else { return }  // OpenOats hasn't created it yet
+            handle = h
+            let grew = DispatchSource.makeFileSystemObjectSource(fileDescriptor: h.fileDescriptor, eventMask: .extend, queue: queue)
+            grew.setEventHandler { [weak self] in self?.read() }
+            grew.resume()
+            watchers.append(grew)
+        }
+        guard let handle, let end = try? handle.seekToEnd(), end >= offset + 2 else { return }
+        try? handle.seek(toOffset: offset)
+        guard let data = try? handle.read(upToCount: Int((end - offset) & ~1)), data.count >= 2 else { return }
+        let frames = data.count / 2
+        let buffer = AVAudioPCMBuffer(pcmFormat: bufferFormat, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        data.withUnsafeBytes { _ = memcpy(buffer.int16ChannelData![0], $0.baseAddress!, frames * 2) }
+        offset += UInt64(frames * 2)
+        arrivals.append((Double(offset / 2) / 16000, Date()))
+        input.yield(AnalyzerInput(buffer: convert(buffer) ?? buffer))  // contiguous, so no timestamps needed
+    }
+
+    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let converter else { return nil }
+        let ratio = converter.outputFormat.sampleRate / buffer.format.sampleRate
+        guard let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32) else { return nil }
+        var given = false
+        converter.convert(to: out, error: nil) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        return out
+    }
+
+    private func arrival(of audioTime: Double) -> Date? {
+        queue.sync {
+            arrivals.removeAll { $0.end < audioTime - 120 }
+            return arrivals.first { $0.end >= audioTime - 0.001 }?.at
+        }
+    }
+}
+
+enum LiveEvent {
+    case volatile(Speaker, String)
+    case line(Line, sinceSpeechEnd: Double?)
+    case cards(Reply, seconds: Double, firstToken: Double, outTokens: Int, sinceLines: [Double])
+    case failed(String)
+}
+
+/// One meeting's assistant: two tracks in, lines and cards out, files in `<meeting>/assistant/`.
+@available(macOS 26, *)
+@MainActor
+final class CallAssistant {
+    let meeting: URL
+    let brief: String
+    private(set) var lines: [Line] = []
+    private(set) var volatile: [Speaker: String] = [:]
+    private(set) var cards: [Card]
+    private(set) var status = "Starting…"
+    private(set) var done = false
+    var onChange: (() -> Void)?
+    var onEvent: ((LiveEvent) -> Void)?
+
+    private var tracks: [Track] = []
+    private var asking = false
+    private var unsent: [Date] = []  // when each line not yet sent to the model was finalised
+    private var watch: Timer?
+    private var transcript: FileHandle?
+
+    init(meeting: URL, brief: String) {
+        self.meeting = meeting
+        self.brief = brief
+        cards = checklistCards(brief)
+    }
+
+    func send(_ event: CardEvent) {
+        cards = reduce(cards, event)
+        onChange?()
+    }
+
+    func start() async {
+        let dir = meeting.appendingPathComponent("assistant", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? brief.write(to: dir.appendingPathComponent("brief.md"), atomically: true, encoding: .utf8)
+        let file = dir.appendingPathComponent("transcript.md")
+        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        transcript = try? FileHandle(forWritingTo: file)
+        _ = try? transcript?.seekToEnd()
+
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
+            return fail("English speech recognition is not available on this Mac")
+        }
+        tracks = [Track(url: meeting.appendingPathComponent("mic.pcm"), speaker: .you, locale: locale),
+                  Track(url: meeting.appendingPathComponent("system.pcm"), speaker: .them, locale: locale)]
+        do {
+            for track in tracks {
+                try await track.start { [weak self] result, start, at in self?.heard(result, from: track.speaker, start: start, readAt: at) }
+            }
+        } catch {
+            return fail("Could not start transcription: \(error.localizedDescription)")
+        }
+        status = apiKey() == nil ? "No Claude API key: use Set Claude API Key… in the menu" : "Listening"
+        onChange?()
+        watch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !isRecording(self.meeting) else { return }
+                self.watch?.invalidate()
+                Task { await self.stop() }
+            }
+        }
+    }
+
+    /// Finishes transcribing what was recorded, waits for the last model turn, and closes the transcript.
+    func stop() async {
+        watch?.invalidate()
+        for track in tracks { await track.finish() }
+        tracks = []
+        while asking { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? transcript?.close()
+        transcript = nil
+        done = true
+        status = "Call ended"
+        onChange?()
+    }
+
+    private func fail(_ message: String) {
+        status = message
+        onEvent?(.failed(message))
+        onChange?()
+    }
+
+    /// `readAt`: when the result's last audio was read, so the command line can time lines against speech.
+    private func heard(_ result: SpeechTranscriber.Result, from speaker: Speaker, start: Double, readAt: Date?) {
+        let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.isFinal {
+            volatile[speaker] = nil
+            guard !text.isEmpty else { onChange?(); return }
+            let line = Line(speaker: speaker, start: start, text: text)
+            lines.append(line)
+            transcript?.write(Data("[\(clock(line.start))] \(speaker.rawValue): \(text)\n".utf8))
+            unsent.append(Date())
+            onEvent?(.line(line, sinceSpeechEnd: readAt.map { Date().timeIntervalSince($0) }))
+            ask()
+        } else {
+            volatile[speaker] = text
+            onEvent?(.volatile(speaker, text))
+        }
+        onChange?()
+    }
+
+    /// One turn in flight at a time; lines that finalise meanwhile go out together in the next turn.
+    private func ask() {
+        guard !asking, !unsent.isEmpty, let key = apiKey() else { return }
+        asking = true
+        let waiting = unsent
+        unsent = []
+        let request = cardRequest(brief: brief, lines: lines, cards: cards)
+        let sent = Date()
+        Task {
+            do {
+                let answer = try await askClaude(request, key: key)
+                let now = Date()
+                cards = reduce(cards, .reply(answer.reply))
+                status = "Listening"
+                onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
+                                outTokens: answer.outTokens, sinceLines: waiting.map { now.timeIntervalSince($0) }))
+            } catch {
+                status = error.localizedDescription
+                onEvent?(.failed(error.localizedDescription))
+            }
+            asking = false
+            onChange?()
+            ask()
+        }
+    }
+}
+
+// MARK: - Command line
+
+func percentile(_ xs: [Double], _ p: Double) -> String {
+    guard !xs.isEmpty else { return "-" }
+    let s = xs.sorted()
+    return String(format: "%.2f", s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))])
+}
+
+func printCards(_ cards: [Card]) {
+    let (top, more) = onScreen(cards)
+    for c in top { print("    [\(c.urgency)] \(c.kind.rawValue) \(c.id)\(c.state.isPinned ? " (pinned)" : ""): \(c.text)") }
+    if !more.isEmpty { print("    +\(more.count) more: " + more.map(\.id).joined(separator: ", ")) }
+}
+
+/// `MeetingShots --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and cards as they come,
+/// and the measured delays when the meeting stops recording. `scripts/fake-meeting.py --score` times the output against speech.
+@available(macOS 26, *)
+@MainActor
+func assistHeadless(meeting: URL, briefFile: URL?) async {
+    let brief = (try? String(contentsOf: briefFile ?? meeting.appendingPathComponent("assistant/brief.md"), encoding: .utf8)) ?? ""
+    guard !brief.isEmpty else { print("no brief: pass --brief <file>"); exit(1) }
+    let assistant = CallAssistant(meeting: meeting, brief: brief)
+    let t0 = Date()
+    var lineLag: [Double] = [], cardLag: [Double] = [], turn: [Double] = [], firstToken: [Double] = []
+    func stamp() -> String { String(format: "%7.2f", Date().timeIntervalSince(t0)) }
+    func lagText(_ lag: Double?) -> String { lag.map { String(format: " (+%.2fs)", $0) } ?? "" }
+    assistant.onEvent = { event in
+        switch event {
+        case let .volatile(speaker, text):
+            print("\(stamp()) \(speaker.rawValue) ~ \(text)")
+        case let .line(line, lag):
+            if let lag { lineLag.append(lag) }
+            print("\(stamp()) \(line.speaker.rawValue) = [\(clock(line.start))] \(line.text)\(lagText(lag))")
+        case let .cards(reply, seconds, first, out, since):
+            turn.append(seconds)
+            firstToken.append(first)
+            cardLag += since
+            print("\(stamp()) cards in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s, \(out) tokens out, "
+                  + "\(since.map { String(format: "%.1f", $0) }.joined(separator: "/"))s after the lines); handled: \(reply.handled)")
+            printCards(assistant.cards)
+        case let .failed(message):
+            print("\(stamp()) error: \(message)")
+        }
+    }
+    print("started \(t0.timeIntervalSince1970), model \(cardModel), brief \(brief.count) chars, checklist: \(checklistCards(brief).count) items")
+    await assistant.start()
+    while !assistant.done { try? await Task.sleep(nanoseconds: 200_000_000) }
+    print("""
+    measured (seconds)            n    p50    p90
+    speech end -> final line     \(lineLag.count)  \(percentile(lineLag, 0.5))  \(percentile(lineLag, 0.9))
+    final line -> cards          \(cardLag.count)  \(percentile(cardLag, 0.5))  \(percentile(cardLag, 0.9))
+    model turn                   \(turn.count)  \(percentile(turn, 0.5))  \(percentile(turn, 0.9))
+    model first token            \(firstToken.count)  \(percentile(firstToken, 0.5))  \(percentile(firstToken, 0.9))
+    """)
+    exit(0)
+}
+
+/// `MeetingShots --cards <brief> <transcript> [cards.json]`: one model turn on a saved transcript, to tune the prompt.
+/// The transcript has `[mm:ss] You|Them: text` lines; cards.json is `[{id, kind, text, urgency, state}]`.
+func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
+    struct Planted: Decodable { var id: String; var kind: CardKind; var text: String; var urgency: Int; var state: String }
+    guard let briefText = try? String(contentsOf: brief, encoding: .utf8), let text = try? String(contentsOf: transcript, encoding: .utf8) else {
+        print("cannot read the brief or transcript"); exit(1)
+    }
+    let lines = text.split(separator: "\n").compactMap { row -> Line? in
+        guard let m = row.wholeMatch(of: #/\[([\d:]+)\] (You|Them): (.*)/#) else { return nil }
+        let seconds = m.1.split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
+        return Line(speaker: Speaker(rawValue: String(m.2))!, start: seconds, text: String(m.3))
+    }
+    var cards = checklistCards(briefText)
+    if let file, let planted = try? JSONDecoder().decode([Planted].self, from: Data(contentsOf: file)) {
+        cards = planted.enumerated().map { i, p in
+            Card(id: p.id, kind: p.kind, text: p.text, urgency: p.urgency,
+                 state: p.state == "pinned" ? .pinned(slot: i % topSlots) : p.state == "handled" ? .handled : .live)
+        }
+    }
+    guard let key = apiKey() else { print("no Claude API key"); exit(1) }
+    let started = Date()
+    do {
+        let answer = try await askClaude(cardRequest(brief: briefText, lines: lines, cards: cards), key: key)
+        print(String(format: "%@: %.2fs, first token %.2fs, %d tokens out, %d lines in", cardModel, Date().timeIntervalSince(started), answer.firstToken, answer.outTokens, lines.count))
+        print("  returned: " + answer.reply.cards.map { "[\($0.urgency)] \($0.kind.rawValue) \($0.id): \($0.text)" }.joined(separator: "\n            "))
+        print("  handled: \(answer.reply.handled)")
+        print("  on screen:")
+        printCards(reduce(cards, .reply(answer.reply)))
+        exit(0)
+    } catch {
+        print("error: \(error.localizedDescription)")
+        exit(1)
+    }
+}

@@ -7,14 +7,13 @@ let openOatsBundleID = "com.openoats.app"
 let openOatsMeetings = ProcessInfo.processInfo.environment["MEETINGSHOTS_MEETINGS_DIR"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenOats/Meetings")
 
-/// The folder of the meeting OpenOats is recording right now, if any.
+/// The folder of the meeting OpenOats is recording right now, if any. A stand-in folder needs no OpenOats running.
 func liveOpenOatsMeeting() -> URL? {
-    guard !NSRunningApplication.runningApplications(withBundleIdentifier: openOatsBundleID).isEmpty,
+    guard ProcessInfo.processInfo.environment["MEETINGSHOTS_MEETINGS_DIR"] != nil
+            || !NSRunningApplication.runningApplications(withBundleIdentifier: openOatsBundleID).isEmpty,
           let newest = (try? FileManager.default.contentsOfDirectory(at: openOatsMeetings, includingPropertiesForKeys: nil))?
               .filter(\.hasDirectoryPath).max(by: { $0.lastPathComponent < $1.lastPathComponent }),
-          let data = try? Data(contentsOf: newest.appendingPathComponent("meeting.json")),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          json["state"] as? String == "recording" else { return nil }
+          isRecording(newest) else { return nil }
     return newest
 }
 
@@ -173,8 +172,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 // MARK: - Entry point
 
 let args = CommandLine.arguments
+func value(after flag: String, offset: Int = 1) -> String? {
+    args.firstIndex(of: flag).flatMap { $0 + offset < args.count ? args[$0 + offset] : nil }
+}
 if args.contains("--selftest") {
+    assistantSelfTest()
     selfTest()
+} else if let dir = value(after: "--assist") {
+    guard #available(macOS 26, *) else { print("the Call Assistant needs macOS 26"); exit(1) }
+    Task { await assistHeadless(meeting: URL(fileURLWithPath: dir), briefFile: value(after: "--brief").map { URL(fileURLWithPath: $0) }) }
+    RunLoop.main.run()
+} else if let brief = value(after: "--cards"), let transcript = value(after: "--cards", offset: 2) {
+    Task { await cardsOnce(brief: URL(fileURLWithPath: brief), transcript: URL(fileURLWithPath: transcript), cards: value(after: "--cards", offset: 3).map { URL(fileURLWithPath: $0) }) }
+    RunLoop.main.run()
 } else if let i = args.firstIndex(of: "--process"), i + 1 < args.count {
     let result = process(URL(fileURLWithPath: args[i + 1]))
     print("\(result.kept) kept, \(result.dropped) removed")
