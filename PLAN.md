@@ -6,14 +6,19 @@ A live helper for OpenOats calls, one of the extras in OpenOats Extras. While Op
 
 - **Home.** An extra in OpenOats Extras, next to Screenshots. OpenOats stays a plain recorder. It only shares its live audio. OpenOats PR #788 writes each chunk to `mic.pcm` / `system.pcm` as it arrives, and ADR 0004 documents those files.
 - **Turning it on.** When OpenOats is recording, a small panel offers a brief box. Pasting context into it starts the assistant. Without a brief it does nothing, so plain calls stay fully local.
-- **The brief.** Plain markdown, saved as `<meeting>/assistant/brief.md`. Lines starting with `- [ ]` become the live checklist. Everything else is background (who they are, what you want, prices, objections to expect).
+- **The brief.** Plain markdown, saved as `<meeting>/assistant/brief.md`, read once when pasted. Everything is background (who they are, what you want, prices, objections to expect), and three kinds of line do more:
+  - `- [ ]` lines become the live checklist.
+  - `## Agenda` lines like `- 9m Reveal: the walkthrough` start the agenda clock. The planned length is the sum.
+  - `## People` lines like `- Dana: ops lead, final say` name who is on the far side.
 - **Transcription.** On the Mac, live, English only. Apple `SpeechAnalyzer` + `SpeechTranscriber` (macOS 26), one per track: `mic.pcm` is "You" and `system.pcm` is "Them". Everyone on the far side is one speaker, because OpenOats records your mic and everything else. Target: about 0.5–1.5 s behind speech.
-- **Cards.** Five kinds:
+- **Cards.** Five kinds, each naming the person on the far side when the transcript makes it clear:
   1. **Ask next.** The best next question, given the brief and where the talk is.
   2. **Needs a reply.** They asked or raised something you haven't answered.
-  3. **Checklist.** A brief item covered, or flagged when the moment passed.
-  4. **Probe.** A vague answer, a buying or hesitation signal, or something that contradicts what they said earlier.
-  5. **From your brief.** They raise something the brief covers, and the card shows your prepared line.
+  3. **Probe.** A vague answer, hesitation, skepticism, enthusiasm or a buying signal worth digging into, or something that contradicts what they said earlier.
+  4. **From your brief.** They raise something the brief covers, and the card shows your prepared line.
+  5. **Heads-up.** About you, not them: the segment is over time, a slip against the brief's "Watch for", and near the end, items with no owner or date.
+- **Checklist.** A ledger below the cards, not cards: the brief's items plus what's agreed or asked for on the call, each open, raised (no owner or date yet) or done, with a short outcome ("Priya · Fri"). A click ticks or unticks a row and Claude leaves it alone after that.
+- **Agenda clock.** Time into the call against the plan, the current segment, and how far over it runs. Claude names the segment each turn from the talk; the clock decides until it does.
 - **Card behaviour.**
   - At most 3 on screen, ordered by the model by how urgent each is now. The rest collapse into "+N more".
   - You can drag any card into the top 3. A placed card stays until dismissed, and the model never moves it.
@@ -27,7 +32,11 @@ A live helper for OpenOats calls, one of the extras in OpenOats Extras. While Op
 ## Live data shape
 
 - `Line { speaker: you|them, start, text }`: final transcript lines. One volatile line per speaker for the words still being heard.
-- `Card { id, kind, text, urgency, state: live|pinned|handled|dismissed }`. The model returns the full card set each turn: new cards, and existing ids it marks handled or re-ranks. The app keeps pinned cards where you put them.
+- `Brief { text, agenda: [Segment(minutes, title)], people: [(name, note)], checklist, vocabulary }`, parsed once.
+- `Board { cards, items, segment }`, changed only by `reduce(board, event)`: a model reply, a pin, a dismiss, a checklist click.
+- `Card { id, kind, who, text, urgency, state: live|pinned|handled|dismissed }`. The model returns changes each turn: new cards, and existing ids it marks handled or re-ranks. The app keeps pinned cards where you put them.
+- `Item { id, text, status: open|raised|done, outcome, byUser }`. The model only moves an item forward, and never touches one you clicked.
+- Each request ends with the call time and segment, the checklist and the cards, after the cached brief and transcript.
 - One model call in flight at a time. It is triggered when a sentence finalises, coalescing whatever arrived while the previous call ran.
 
 ## Later (not v1)
@@ -38,7 +47,7 @@ A live helper for OpenOats calls, one of the extras in OpenOats Extras. While Op
 ## Checks
 
 - `OpenOatsExtras --assist <meetingDir>` runs it without UI and prints lines and cards.
-- A fake-meeting script uses `say` to write two voices into a growing meeting folder in real time, and measures how long words take to show and how long cards take to arrive.
+- A fake-meeting script uses `say` to write voices into a growing meeting folder in real time, and measures how long words take to show and how long cards take to arrive. It plays a built-in sales call or a script file with its brief, for rehearsing a real call.
 - A replay of a real past meeting through the card prompt, used to pick the model and tune the prompt.
 
 ## Model

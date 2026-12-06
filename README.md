@@ -19,11 +19,18 @@ Saves a screenshot of one area of the screen whenever it changes during a meetin
 
 A live helper during OpenOats calls (macOS 26). While OpenOats records, a small floating panel offers a brief box. Pasting a brief starts it: both sides of the call are transcribed on the Mac, and Claude Sonnet 5.5 keeps up to 3 short cards that help steer the call. Without a brief it does nothing and sends nothing. Closing the panel, or **Stop for This Call** in its menu section, stops it for the rest of the call; **Resume for This Call** brings the panel back. The plan and the model pick are in `PLAN.md`.
 
-- **The brief.** Plain markdown. Lines starting with `- [ ]` become checklist cards from the start; the rest is background (who they are, what you want, prices, objections to expect).
-- **Cards.** Ask next, needs a reply, checklist, probe, and from your brief. The 3 most urgent show; the rest fold into "+N more" (click it to open). Click a card to dismiss it. Drag a card onto one of the top 3 to pin it there: the model never moves or clears a pinned card, and a pinned card stays until you dismiss it (a drop onto it is refused). A card clears itself when the transcript shows it was handled. A new urgent card gets a tint and one border pulse, with no sound.
+- **The brief.** Plain markdown; the rest is background (who they are, what you want, prices, objections to expect). Three kinds of line do more, and a brief without them works as before:
+  - `- [ ]` lines, anywhere, start the checklist.
+  - `## Agenda` with lines like `- 9m Reveal: the walkthrough` starts the agenda clock. Minutes can have decimals (`- 0.5m Close`).
+  - `## People` with lines like `- Dana: ops lead, final say` tells the assistant who is on the far side, so cards can name them.
+- **Cards.** Ask next, needs a reply, probe (hesitation, skepticism, enthusiasm or a buying signal worth digging into), from your brief, and heads-up. A card names the person it's about when the transcript makes it clear (`NEEDS A REPLY · LIA`). The 3 most urgent show; the rest fold into "+N more" (click it to open). Click a card to dismiss it. Drag a card onto one of the top 3 to pin it there: the model never moves or clears a pinned card, and a pinned card stays until you dismiss it (a drop onto it is refused). A card clears itself when the transcript shows it was handled. A new urgent card gets a tint and one border pulse, with no sound.
+- **Heads-up.** Amber cards about you, not them: the agenda segment is running over and what to cut, something you said that the brief warns against ("You said finished. Say: built, not proven yet."), and near the end, the checklist items that still have no owner or date.
+- **Checklist.** Below the cards, one row per item: `○` open, `◐` raised with no owner or date yet, `✓` done, with the owner and date or result on the right ("Priya · Fri"). Claude ticks items as the call covers them and adds what's agreed or asked for on the call ("You: demo video to Omar", "Dana asks: delivery report export"). Click a row to tick or untick it; Claude leaves a clicked row alone.
+- **Agenda clock.** With an agenda, the top of the panel shows time into the call against the planned length (`07:40 / 20:00`), the segment the talk is in (Claude judges it from the talk; until its first answer, the clock decides), a bar with a notch per segment, and "+2m over" when the segment runs past its planned end. It turns amber when the segment is over and red in the last 3 minutes (less on a short call). Time is read off the mic track, the same clock as the transcript.
+- **Position.** The panel opens where you last left it, so it stays on a second display.
 - **Speakers.** `mic.pcm` is "You" and `system.pcm` is "Them", so everyone on the far side is one speaker.
 - **Kept out of screenshots.** The panel floats over the call without taking focus. The Screenshots extra leaves the app's own windows out of its screenshots, and the panel is also marked not to be captured (`sharingType = .none`).
-- **What leaves the Mac.** The brief, the last 15 minutes of transcript, the cards and a list of what was already covered go to the Claude API about once per finished sentence (one request at a time). Audio never leaves the Mac.
+- **What leaves the Mac.** The brief, the last 15 minutes of transcript, the cards, the checklist, the call time and a list of what was already covered go to the Claude API about once per finished sentence (one request at a time). Audio never leaves the Mac.
 
 ## Setup
 
@@ -44,12 +51,12 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 
 ## Check
 
-- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's card rules (ordering, pinning, handled and dismissed cards, the transcript window, long-line splitting, symbol stripping), its backoff after failed requests, and that a stop during start-up is final.
+- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's rules: reading the brief (agenda, people, checklist, speech hints), cards (ordering, pinning, handled and dismissed cards, names), the checklist (Claude's updates and new items, a click wins, done stays done), the agenda clock (segment, over time), the request (transcript window, long-line splitting, cached parts unchanged within a minute), symbol stripping, its backoff after failed requests, and that a stop during start-up is final.
 - `OpenOatsExtras --capture <dir> <seconds> [x y w h]` runs a capture without the menu bar.
 - `OpenOatsExtras --process <dir>` reruns the cleanup step on a folder.
 - `OpenOatsExtras --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines, request starts and cards as they come, and the measured delays when it stops. Ctrl-C stops it the way closing the panel does.
 - `OpenOatsExtras --cards <brief> <transcript> [cards.json]` runs one card turn on a saved transcript, for tuning the prompt.
-- `scripts/fake-meeting.py <meetings dir>` plays a made-up sales call into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` times words, lines and cards against when each turn was spoken.
+- `scripts/fake-meeting.py <meetings dir> [--script <file> --brief <file>]` plays a made-up sales call, or your own script (`Name: text` per turn, `You` on the mic and every other name on the far side with its own voice, `(pause N)` for silence), into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` times words, lines and cards against when each turn was spoken.
 - `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `OPENOATS_EXTRAS_MODEL` the model.
 - To try the panel on a stand-in folder: `OPENOATS_EXTRAS_MEETINGS_DIR=<meetings dir> .build/debug/OpenOatsExtras -extra.call-assistant YES`. With that folder set, the app does not wait for OpenOats to be running. `OPENOATS_EXTRAS_TEST_BRIEF=<file>` pastes a brief when the panel opens, and `OPENOATS_EXTRAS_TEST_SNAPSHOT=<png>` makes the panel draw itself to a file after each update, since screen capture can't see it.
 
@@ -68,9 +75,9 @@ In `Sources/OpenOatsExtras`:
   - `RegionPicker.swift`: the drag-a-box overlay.
 - `Extras/CallAssistant/`
   - `CallAssistantExtra.swift`: the extra: opening and closing the panel with meetings, the API key menu item.
-  - `Assistant.swift`: the cards and the one place their state changes, the prompt and Claude call, the API key, its self-check.
+  - `Assistant.swift`: the brief, the board (cards, checklist, agenda segment) and the one place it changes, the agenda clock, the prompt and Claude call, the API key, its self-check.
   - `Live.swift`: tailing OpenOats' growing tracks, transcription with Apple's `SpeechAnalyzer`, the live session, `--assist` and `--cards`.
-  - `Panel.swift`: the floating panel, brief box and card view.
+  - `Panel.swift`: the floating panel, brief box, agenda clock, cards and checklist.
 
 The tuning numbers are at the top of `Processing.swift` and `Capture.swift`.
 
@@ -86,7 +93,8 @@ The tuning numbers are at the top of `Processing.swift` and `Capture.swift`.
 - Very small text can be misread in `index.md`. The image itself is still saved.
 - Areas wider than 2,000 pixels are scaled down (`maxWidth`).
 - The drag-a-box overlay, the OpenOats Extras window and Open at Login have no automated check.
-- Call Assistant: English only. Everyone on the far side is one speaker. The panel's click, drag and paste handling has no automated check; the card rules behind them do.
+- Call Assistant: English only. Everyone on the far side is one speaker; names on cards come from what is said, not from voices.
+- Call Assistant: names and unusual terms from the brief (people, product names, acronyms, codes like NW12) are passed to Apple's transcriber as hints. On macOS 26.6 it accepts them but its output does not change (measured on a fake call with and without), so expect mangled names; Claude reads through them using the brief. The panel's click, drag and paste handling has no automated check; the card rules behind them do.
 - Call Assistant: other apps' screen sharing (Zoom, Meet, Teams) may show the panel on macOS 15 and later. Keep the panel off a screen or window you share.
 - Call Assistant: an install whose Keychain item was made with the `security` tool asks once to allow access. Choose Always Allow, or save the key again from the menu.
 - Call Assistant: one request per finished sentence adds up on a busy call (Sonnet 5.5 is about $2 per million tokens in and $10 out, at about 7,000 tokens in per request late in a call).
