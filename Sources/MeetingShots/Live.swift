@@ -153,7 +153,8 @@ final class CallAssistant {
     var onEvent: ((LiveEvent) -> Void)?
 
     private var tracks: [Track] = []
-    private var inFlight: Task<Void, Never>?  // the one model turn allowed at a time
+    private var inFlight: Task<Void, Never>?  // the one model turn allowed at a time, including its wait after a failure
+    private var failures = 0                  // failed turns in a row
     private var unsent: [Date] = []  // when each line not yet sent to the model was finalised
     private var watch: Timer?
     private var transcript: FileHandle?
@@ -284,13 +285,16 @@ final class CallAssistant {
             do {
                 let answer = try await askClaude(request, key: key)
                 let now = Date()
+                failures = 0
                 cards = reduce(cards, .reply(answer.reply))
                 status = "Listening"
                 onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
                                 outTokens: answer.outTokens, sinceLines: waiting.map { now.timeIntervalSince($0) }))
             } catch where !Task.isCancelled {
+                failures += 1
                 status = error.localizedDescription
                 onEvent?(.failed(error.localizedDescription))
+                try? await Task.sleep(for: .seconds(backoff(failures: failures, retryAfter: (error as? ModelError)?.retryAfter)))
             } catch {}
             inFlight = nil
             onChange?()

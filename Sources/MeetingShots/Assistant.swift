@@ -204,7 +204,13 @@ func cardRequest(brief: String, lines: [Line], cards: [Card]) -> String {
 
 struct ModelError: LocalizedError {
     var errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    var retryAfter: Double?  // seconds, from the API's retry-after header
+    init(_ message: String, retryAfter: Double? = nil) { errorDescription = message; self.retryAfter = retryAfter }
+}
+
+/// Seconds to wait before the next turn after `failures` failed turns in a row: 2, 4, 8, 16, then 30, or longer if the API asks.
+func backoff(failures: Int, retryAfter: Double?) -> Double {
+    max(retryAfter ?? 0, min(30, 2 * pow(2, Double(failures - 1))))
 }
 
 /// One streamed Messages API call with thinking off and the reply held to `replySchema`.
@@ -231,10 +237,10 @@ func askClaude(_ user: String, key: String, model: String = cardModel) async thr
     let started = Date()
     let (bytes, response) = try await URLSession.shared.bytes(for: request)
     var text = "", firstToken = 0.0, outTokens = 0, stop = ""
-    if (response as? HTTPURLResponse)?.statusCode != 200 {
+    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         var err = ""
         for try await line in bytes.lines { err += line }
-        throw ModelError("Claude API \((response as? HTTPURLResponse)?.statusCode ?? 0): \(err.prefix(300))")
+        throw ModelError("Claude API \(http.statusCode): \(err.prefix(300))", retryAfter: http.value(forHTTPHeaderField: "retry-after").flatMap(Double.init))
     }
     for try await line in bytes.lines where line.hasPrefix("data:") {
         guard let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? [String: Any] else { continue }
@@ -314,5 +320,7 @@ func assistantSelfTest() {
     precondition(!request.contains("Old topic") && request.contains("- Ask about a") && sent.count == 3 && sent.allSatisfy { $0.count <= maxLineChars + 14 }
                  && sent.last!.hasSuffix("Can you start Monday?"), "window, covered list or line split wrong:\n\(request)")
     precondition(clean("Ask Sam — re ↔ *pricing*.</br>") == "Ask Sam, re pricing.", "symbols not stripped: \(clean("Ask Sam — re ↔ *pricing*.</br>"))")
+    precondition((1...6).map { backoff(failures: $0, retryAfter: nil) } == [2, 4, 8, 16, 30, 30]
+                 && backoff(failures: 1, retryAfter: 10) == 10 && backoff(failures: 3, retryAfter: 1) == 8, "backoff schedule wrong")
     print("assistant selftest ok")
 }
