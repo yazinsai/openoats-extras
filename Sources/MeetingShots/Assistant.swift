@@ -65,8 +65,9 @@ func reduce(_ cards: [Card], _ event: CardEvent) -> [Card] {
         let rank = Dictionary(touched.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         out = out.enumerated().sorted { (rank[$0.element.id] ?? touched.count + $0.offset) < (rank[$1.element.id] ?? touched.count + $1.offset) }.map(\.element)
     case .pin(let id, let slot):
-        guard let i = out.firstIndex(where: { $0.id == id }), out[i].state == .live || out[i].state.isPinned else { break }
-        for j in out.indices where out[j].state == .pinned(slot: slot) { out[j].state = .live }
+        // A placed card stays until dismissed, so a slot another pinned card holds refuses the drop.
+        guard let i = out.firstIndex(where: { $0.id == id }), out[i].state == .live || out[i].state.isPinned,
+              !out.contains(where: { $0.state == .pinned(slot: slot) && $0.id != id }) else { break }
         out[i].state = .pinned(slot: slot)
     case .dismiss(let id):
         if let i = out.firstIndex(where: { $0.id == id }) { out[i].state = .dismissed }
@@ -308,9 +309,10 @@ func assistantSelfTest() {
     cards = reduce(cards, .reply(Reply(cards: [item("a", 3)], handled: [])))
     precondition(cards.first { $0.id == "a" }?.state == .handled, "handled card came back")
 
-    // Pinning another card to the same slot frees the first; a click dismisses.
+    // A drop on another pinned card is refused, so a placed card stays until dismissed; a click dismisses.
+    let before = cards
     cards = reduce(cards, .pin("b", slot: 0))
-    precondition(cards.first { $0.id == "brief-2" }?.state == .live, "old pin not freed")
+    precondition(cards == before, "a drop on a pinned card moved a card")
     cards = reduce(cards, .dismiss("c"))
     precondition(!onScreen(cards).top.contains { $0.id == "c" }, "dismissed card still shown")
 

@@ -228,9 +228,9 @@ private final class CardsView: NSView {
             .draw(with: NSRect(x: rect.minX + 10, y: rect.minY + 20, width: rect.width - 20, height: rect.height - 24), options: [.usesLineFragmentOrigin])
     }
 
-    /// The top slot under a point, for dropping a dragged card.
+    /// The top slot under a point that takes a dropped card: one not holding a pinned card.
     private func slot(at point: NSPoint, in items: [(card: Card, rect: NSRect, slot: Int?)]) -> Int? {
-        items.first { $0.slot != nil && $0.rect.contains(point) }?.slot
+        items.first { $0.slot != nil && !$0.card.state.isPinned && $0.rect.contains(point) }?.slot
     }
 
     private func highlight(_ ids: [String]) {
