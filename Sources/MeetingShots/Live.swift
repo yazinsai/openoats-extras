@@ -255,7 +255,13 @@ final class CallAssistant {
             guard !text.isEmpty else { onChange?(); return }
             let line = Line(speaker: speaker, start: start, text: text)
             lines.append(line)
-            transcript?.write(Data("[\(clock(line.start))] \(speaker.rawValue): \(text)\n".utf8))
+            do {
+                try transcript?.write(contentsOf: Data("[\(clock(line.start))] \(speaker.rawValue): \(text)\n".utf8))
+            } catch {  // a full disk: stop writing the transcript, keep everything else running
+                NSLog("MeetingShots: transcript.md no longer written: \(error.localizedDescription)")
+                try? transcript?.close()
+                transcript = nil
+            }
             unsent.append(Date())
             onEvent?(.line(line, sinceSpeechEnd: readAt.map { Date().timeIntervalSince($0) }))
             ask()
