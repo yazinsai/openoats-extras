@@ -153,7 +153,7 @@ final class CallAssistant {
     var onEvent: ((LiveEvent) -> Void)?
 
     private var tracks: [Track] = []
-    private var asking = false
+    private var inFlight: Task<Void, Never>?  // the one model turn allowed at a time
     private var unsent: [Date] = []  // when each line not yet sent to the model was finalised
     private var watch: Timer?
     private var transcript: FileHandle?
@@ -223,13 +223,16 @@ final class CallAssistant {
         }
     }
 
-    /// Finishes transcribing what was recorded, waits for the last model turn, and closes the transcript.
+    /// Sends nothing more to Claude (the turn in flight is cancelled, queued lines dropped), finishes transcribing what was
+    /// recorded into transcript.md, and closes it.
     private func teardown() async {
         phase = .stopping
         watch?.invalidate()
+        unsent = []
+        inFlight?.cancel()
         for track in tracks { await track.finish() }
         tracks = []
-        while asking { try? await Task.sleep(nanoseconds: 100_000_000) }
+        await inFlight?.value
         try? transcript?.close()
         transcript = nil
         awake.map(ProcessInfo.processInfo.endActivity)
@@ -265,14 +268,13 @@ final class CallAssistant {
 
     /// One turn in flight at a time; lines that finalise meanwhile go out together in the next turn.
     private func ask() {
-        guard !asking, !unsent.isEmpty, let key = apiKey() else { return }
-        asking = true
+        guard phase < .stopping, inFlight == nil, !unsent.isEmpty, let key = apiKey() else { return }
         let waiting = unsent
         unsent = []
         let request = cardRequest(brief: brief, lines: lines, cards: cards)
         let sent = Date()
         onEvent?(.asking(newLines: waiting.count))
-        Task {
+        inFlight = Task {
             do {
                 let answer = try await askClaude(request, key: key)
                 let now = Date()
@@ -280,11 +282,11 @@ final class CallAssistant {
                 status = "Listening"
                 onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
                                 outTokens: answer.outTokens, sinceLines: waiting.map { now.timeIntervalSince($0) }))
-            } catch {
+            } catch where !Task.isCancelled {
                 status = error.localizedDescription
                 onEvent?(.failed(error.localizedDescription))
-            }
-            asking = false
+            } catch {}
+            inFlight = nil
             onChange?()
             ask()
         }
