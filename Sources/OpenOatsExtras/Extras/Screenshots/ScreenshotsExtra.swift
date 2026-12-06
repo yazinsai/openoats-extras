@@ -7,8 +7,9 @@ func shotsDir(in meeting: URL) -> URL { meeting.appendingPathComponent("screensh
 final class ScreenshotsExtra: NSObject, Extra {
     let id = "screenshots"
     let name = "Screenshots"
-    let blurb = "Saves a screenshot of the area you pick whenever it changes during a meeting, and cleans them up when the call ends."
+    let blurb = "Catches every new slide and shared screen, so your notes come with the visuals."
     let symbol = "camera.viewfinder"
+    let color: NSColor = .systemBlue
     let unavailable: String? = nil
     var onChange: (() -> Void)?
 

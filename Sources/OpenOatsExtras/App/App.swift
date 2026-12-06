@@ -7,6 +7,7 @@ import ServiceManagement
     var name: String { get }
     var blurb: String { get }        // one sentence for the store card
     var symbol: String { get }       // SF Symbol for the store card
+    var color: NSColor { get }       // the store card's icon tile
     var unavailable: String? { get } // why it can't run here, nil when it can
     var status: String { get }       // one line at the top of the menu
     var recording: Bool { get }      // shows the recording icon in the menu bar

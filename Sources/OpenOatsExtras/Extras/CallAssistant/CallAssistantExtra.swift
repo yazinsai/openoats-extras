@@ -5,8 +5,9 @@ import AppKit
 final class CallAssistantExtra: NSObject, Extra {
     let id = "call-assistant"
     let name = "Call Assistant"
-    let blurb = "Paste a brief and Claude keeps up to 3 short cards that help steer the call, from a live transcript made on your Mac."
+    let blurb = "Live cue cards from Claude that help you steer the call. Paste a brief to start."
     let symbol = "text.bubble"
+    let color: NSColor = .systemPurple
     var unavailable: String? { if #available(macOS 26, *) { nil } else { "Needs macOS 26" } }
     let recording = false
     var onChange: (() -> Void)?
