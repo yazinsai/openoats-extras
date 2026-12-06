@@ -16,7 +16,7 @@ A live helper during OpenOats calls (macOS 26). While OpenOats records, a small 
 - **The brief.** Plain markdown. Lines starting with `- [ ]` become checklist cards from the start; the rest is background (who they are, what you want, prices, objections to expect).
 - **Cards.** Ask next, needs a reply, checklist, probe, and from your brief. The 3 most urgent show; the rest fold into "+N more" (click it to open). Click a card to dismiss it. Drag a card onto one of the top 3 to pin it there: the model never moves or clears a pinned card. A card clears itself when the transcript shows it was handled. A new urgent card gets a tint and one border pulse, with no sound.
 - **Speakers.** `mic.pcm` is "You" and `system.pcm` is "Them", so everyone on the far side is one speaker.
-- **Hidden from sharing.** The panel floats over the call without taking focus and is marked not to be captured (`sharingType = .none`).
+- **Kept out of screenshots.** The panel floats over the call without taking focus. MeetingShots leaves its own windows out of its screenshots, and the panel is also marked not to be captured (`sharingType = .none`).
 - **What leaves the Mac.** The brief, the last 15 minutes of transcript, the cards and a list of what was already covered go to the Claude API about once per finished sentence (one request at a time). Audio never leaves the Mac.
 
 ## Setup
@@ -68,5 +68,6 @@ The tuning numbers are at the top of `Processing.swift` and `Capture.swift`.
 - Areas wider than 2,000 pixels are scaled down (`maxWidth`).
 - The drag-a-box overlay and Open at Login have no automated check.
 - Call Assistant: English only. Everyone on the far side is one speaker. The panel's click, drag and paste handling has no automated check; the card rules behind them do.
+- Call Assistant: other apps' screen sharing (Zoom, Meet, Teams) may show the panel on macOS 15 and later. Keep the panel off a screen or window you share.
 - Call Assistant: an install whose Keychain item was made with the `security` tool asks once to allow access. Choose Always Allow, or save the key again from the menu.
 - Call Assistant: one request per finished sentence adds up on a busy call (Sonnet 5.5 is about $2 per million tokens in and $10 out, at about 7,000 tokens in per request late in a call).

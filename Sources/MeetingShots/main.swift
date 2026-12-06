@@ -89,6 +89,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         panel = p
         p.orderFrontRegardless()
+        // A running capture can only leave the panel out once it is on screen: keep it see-through until then.
+        if let s = session {
+            p.alphaValue = 0
+            Task { @MainActor in await s.update(region: self.region); p.alphaValue = 1 }
+        }
     }
 
     func start(dir: URL, auto: Bool) {

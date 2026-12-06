@@ -46,7 +46,7 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Capturing meeting screenshots")
     }
 
-    /// Switches a running session to a newly picked area straight away.
+    /// Switches a running session to a newly picked area, or rebuilds its filter, straight away.
     func update(region: Region?) async {
         guard let stream, let (filter, config) = try? await setup(region) else { return }
         try? await stream.updateContentFilter(filter)
@@ -63,7 +63,10 @@ final class Session: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == region?.displayID }) ?? content.displays.first else {
             throw NSError(domain: "MeetingShots", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // Leave out our own windows (the Call Assistant panel). ScreenCaptureKit only lists an app that has a window open,
+        // so the panel opening mid-capture calls update(region:) to rebuild this filter.
+        let us = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: us, exceptingWindows: [])
         let bounds = CGRect(x: 0, y: 0, width: display.width, height: display.height)
         // A saved area that no longer fits (display unplugged or resized) falls back to the whole display.
         let saved = region.flatMap { $0.displayID == display.displayID ? $0.rect.intersection(bounds) : nil }
