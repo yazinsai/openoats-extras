@@ -1,10 +1,10 @@
 # Call Assistant (v1)
 
-A live helper for OpenOats calls, built into MeetingShots. While OpenOats records, it transcribes both sides on the Mac and shows a few short cards that help steer the call toward what you want from it. It does no reporting after the call.
+A live helper for OpenOats calls, one of the extras in OpenOats Extras. While OpenOats records, it transcribes both sides on the Mac and shows a few short cards that help steer the call toward what you want from it. It does no reporting after the call.
 
 ## Decisions
 
-- **Home.** A second feature in MeetingShots, next to screenshots. OpenOats stays a plain recorder. It only shares its live audio. OpenOats PR #788 writes each chunk to `mic.pcm` / `system.pcm` as it arrives, and ADR 0004 documents those files.
+- **Home.** An extra in OpenOats Extras, next to Screenshots. OpenOats stays a plain recorder. It only shares its live audio. OpenOats PR #788 writes each chunk to `mic.pcm` / `system.pcm` as it arrives, and ADR 0004 documents those files.
 - **Turning it on.** When OpenOats is recording, a small panel offers a brief box. Pasting context into it starts the assistant. Without a brief it does nothing, so plain calls stay fully local.
 - **The brief.** Plain markdown, saved as `<meeting>/assistant/brief.md`. Lines starting with `- [ ]` become the live checklist. Everything else is background (who they are, what you want, prices, objections to expect).
 - **Transcription.** On the Mac, live, English only. Apple `SpeechAnalyzer` + `SpeechTranscriber` (macOS 26), one per track: `mic.pcm` is "You" and `system.pcm` is "Them". Everyone on the far side is one speaker, because OpenOats records your mic and everything else. Target: about 0.5–1.5 s behind speech.
@@ -20,7 +20,7 @@ A live helper for OpenOats calls, built into MeetingShots. While OpenOats record
   - A card clears itself when the transcript shows it's handled, or with a click.
   - A new urgent card gets a silent highlight and one border pulse. No sound, no notification.
 - **Speed.** A card shows about 3–5 s after a sentence ends.
-- **Panel.** Floating, always on top, non-activating, `sharingType = .none`. On macOS 26.6 that hides it from screen capture (tested). MeetingShots' own screenshots also leave out its own windows. Other apps' screen sharing on macOS 15 is untested.
+- **Panel.** Floating, always on top, non-activating, `sharingType = .none`. On macOS 26.6 that hides it from screen capture (tested). The Screenshots extra also leaves out the app's own windows. Other apps' screen sharing on macOS 15 is untested.
 - **Model.** A cloud model you already pay for, chosen by replaying a real past call. See [Model](#model).
 - **Saved files.** `<meeting>/assistant/brief.md` and `transcript.md`. No recap.
 
@@ -33,11 +33,11 @@ A live helper for OpenOats calls, built into MeetingShots. While OpenOats record
 ## Later (not v1)
 
 - **Briefs folder for agents.** An agent writes `<start time>-<slug>.md` with a small header (start, title, attendees) into a briefs folder. When OpenOats starts that call, the matching file becomes `brief.md`. It is the same format as v1, so nothing changes for the assistant.
-- Upcoming-calls view, calendar matching, Arabic, renaming MeetingShots to an OpenOats add-ons app.
+- Upcoming-calls view, calendar matching, Arabic.
 
 ## Checks
 
-- `MeetingShots --assist <meetingDir>` runs it without UI and prints lines and cards.
+- `OpenOatsExtras --assist <meetingDir>` runs it without UI and prints lines and cards.
 - A fake-meeting script uses `say` to write two voices into a growing meeting folder in real time, and measures how long words take to show and how long cards take to arrive.
 - A replay of a real past meeting through the card prompt, used to pick the model and tune the prompt.
 
@@ -45,7 +45,7 @@ A live helper for OpenOats calls, built into MeetingShots. While OpenOats record
 
 Measured on a replay of a real 87-minute call. Each row is 3 points in the call × 5 streamed runs, with 5–7k tokens in. Raw data and scripts are in `research/model-pick/`, which is kept local because it holds call content.
 
-- **Chosen: Claude Sonnet 5.5, direct Anthropic API, thinking off** (Yazin's call, 2026-12-06, for card quality). Key in the Keychain (service `MeetingShots`, account `anthropic`). On OpenRouter with low reasoning it took 4.3 s p50 and 4.7 s p90, so cards may land at 5–7 s, not 3–5 s. The build measures it direct with thinking off. Haiku 5.5 on the same key is the switch if it's too slow.
+- **Chosen: Claude Sonnet 5.5, direct Anthropic API, thinking off** (Yazin's call, 2026-12-06, for card quality). Key in the Keychain (service `OpenOats Extras`, account `anthropic`). On OpenRouter with low reasoning it took 4.3 s p50 and 4.7 s p90, so cards may land at 5–7 s, not 3–5 s. The build measures it direct with thinking off. Haiku 5.5 on the same key is the switch if it's too slow.
 - **Caching.** The system prompt, brief and transcript up to the last whole minute are cached, so each turn pays full price only for the newest minute, the covered list and the cards. On a 100-second fake call it halved the cost; the saving grows with call length.
 - **Research pick: Claude Haiku 5.5 via OpenRouter, reasoning off.** It takes 2.6 s p50 and 2.9 s p90, and every run returned valid JSON. It wrote the best cards of the fast models, close to Sonnet, and was the best at marking cards handled. Cost was about $0.40 per hour of calling (OpenRouter billing, one call every 8 s). Calling Anthropic directly was no faster.
 - **Fallback: gpt-oss-120b on Cerebras via OpenRouter.** It takes 1.1 s p50 and 1.2 s p90 and costs about $1 per hour. Its cards are weaker: they echo the brief and leave answered questions live.
