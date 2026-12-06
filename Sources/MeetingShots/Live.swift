@@ -131,7 +131,7 @@ enum LiveEvent {
     case volatile(Speaker, String)
     case line(Line, sinceSpeechEnd: Double?)
     case asking(newLines: Int)
-    case cards(Reply, seconds: Double, firstToken: Double, outTokens: Int, sinceLines: [Double])
+    case cards(Reply, seconds: Double, firstToken: Double, usage: Usage, sinceLines: [Double])
     case failed(String)
 }
 
@@ -289,7 +289,7 @@ final class CallAssistant {
                 cards = reduce(cards, .reply(answer.reply))
                 status = "Listening"
                 onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
-                                outTokens: answer.outTokens, sinceLines: waiting.map { now.timeIntervalSince($0) }))
+                                usage: answer.usage, sinceLines: waiting.map { now.timeIntervalSince($0) }))
             } catch where !Task.isCancelled {
                 failures += 1
                 status = error.localizedDescription
@@ -347,7 +347,7 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     guard !brief.isEmpty else { print("no brief: pass --brief <file>"); exit(1) }
     let assistant = CallAssistant(meeting: meeting, brief: brief)
     let t0 = Date()
-    var lineLag: [Double] = [], cardLag: [Double] = [], turn: [Double] = [], firstToken: [Double] = []
+    var lineLag: [Double] = [], cardLag: [Double] = [], turn: [Double] = [], firstToken: [Double] = [], total = Usage()
     func stamp() -> String { String(format: "%7.2f", Date().timeIntervalSince(t0)) }
     func lagText(_ lag: Double?) -> String { lag.map { String(format: " (+%.2fs)", $0) } ?? "" }
     assistant.onEvent = { event in
@@ -359,11 +359,12 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
             print("\(stamp()) \(line.speaker.rawValue) = [\(clock(line.start))] \(line.text)\(lagText(lag))")
         case let .asking(n):
             print("\(stamp()) request sent (\(n) new lines)")
-        case let .cards(reply, seconds, first, out, since):
+        case let .cards(reply, seconds, first, usage, since):
             turn.append(seconds)
+            total.fresh += usage.fresh; total.written += usage.written; total.read += usage.read; total.out += usage.out
             firstToken.append(first)
             cardLag += since
-            print("\(stamp()) cards in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s, \(out) tokens out, "
+            print("\(stamp()) cards in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s, \(usage.out) tokens out, in: \(usage.fresh) new, \(usage.written) cached now, \(usage.read) from cache, "
                   + "\(since.map { String(format: "%.1f", $0) }.joined(separator: "/"))s after the lines); handled: \(reply.handled)")
             printCards(assistant.cards)
         case let .failed(message):
@@ -385,6 +386,7 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     final line -> cards          \(cardLag.count)  \(percentile(cardLag, 0.5))  \(percentile(cardLag, 0.9))
     model turn                   \(turn.count)  \(percentile(turn, 0.5))  \(percentile(turn, 0.9))
     model first token            \(firstToken.count)  \(percentile(firstToken, 0.5))  \(percentile(firstToken, 0.9))
+    tokens in: \(total.fresh) new, \(total.written) cached now, \(total.read) from cache; \(total.out) out
     """)
     exit(0)
 }
@@ -412,7 +414,7 @@ func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
     let started = Date()
     do {
         let answer = try await askClaude(cardRequest(brief: briefText, lines: lines, cards: cards), key: key)
-        print(String(format: "%@: %.2fs, first token %.2fs, %d tokens out, %d lines in", cardModel, Date().timeIntervalSince(started), answer.firstToken, answer.outTokens, lines.count))
+        print(String(format: "%@: %.2fs, first token %.2fs, %d tokens out, %d lines in", cardModel, Date().timeIntervalSince(started), answer.firstToken, answer.usage.out, lines.count))
         print("  returned: " + answer.reply.cards.map { "[\($0.urgency)] \($0.kind.rawValue) \($0.id): \($0.text)" }.joined(separator: "\n            "))
         print("  handled: \(answer.reply.handled)")
         print("  on screen:")

@@ -177,31 +177,38 @@ let replySchema: [String: Any] = [
     ],
 ]
 
-/// The user message for one turn: brief, what's already covered, the recent transcript, and the cards on screen.
-func cardRequest(brief: String, lines: [Line], cards: [Card]) -> String {
-    let since = (lines.last?.start ?? 0) - transcriptWindow
-    let transcript = lines.filter { $0.start >= since }.flatMap(split)
-        .map { "[\(clock($0.start))] \($0.speaker.rawValue): \($0.text)" }.joined(separator: "\n")
+/// The user message for one turn, in three parts so the first two are cached between turns:
+/// the brief, the transcript up to the last whole minute, then the newest lines, what's covered and the cards on screen.
+/// The window starts on a whole minute too, so the first two parts change only once a minute.
+func cardRequest(brief: String, lines: [Line], cards: [Card]) -> [String] {
+    let cut = ((lines.last?.start ?? 0) / 60).rounded(.down) * 60
+    func text(_ lines: [Line]) -> String {
+        lines.flatMap(split).map { "[\(clock($0.start))] \($0.speaker.rawValue): \($0.text)" }.joined(separator: "\n")
+    }
+    let window = lines.filter { $0.start >= cut - transcriptWindow }
     let covered = cards.filter { $0.state == .handled || $0.state == .dismissed }.map { "- \($0.text)" }
     let current = cards.compactMap { c -> [String: Any]? in
         guard c.state == .live || c.state.isPinned else { return nil }
         return ["id": c.id, "kind": c.kind.rawValue, "text": c.text, "urgency": c.urgency, "state": c.state.isPinned ? "pinned" : "live"]
     }
     let json = String(data: try! JSONSerialization.data(withJSONObject: ["cards": current], options: [.sortedKeys]), encoding: .utf8)!
-    return """
-    BRIEF:
-    \(brief)
+    return [
+        "BRIEF:\n\(brief)\n\nTRANSCRIPT:",
+        text(window.filter { $0.start < cut }),
+        """
+        \(text(window.filter { $0.start >= cut }))
 
-    COVERED SO FAR:
-    \(covered.isEmpty ? "(nothing yet)" : covered.joined(separator: "\n"))
+        COVERED SO FAR:
+        \(covered.isEmpty ? "(nothing yet)" : covered.joined(separator: "\n"))
 
-    TRANSCRIPT:
-    \(transcript)
-
-    CURRENT CARDS:
-    \(json)
-    """
+        CURRENT CARDS:
+        \(json)
+        """,
+    ]
 }
+
+/// Input tokens by how they were billed, and output tokens.
+struct Usage { var fresh = 0, written = 0, read = 0, out = 0 }
 
 struct ModelError: LocalizedError {
     var errorDescription: String?
@@ -215,14 +222,19 @@ func backoff(failures: Int, retryAfter: Double?) -> Double {
 }
 
 /// One streamed Messages API call with thinking off and the reply held to `replySchema`.
-func askClaude(_ user: String, key: String, model: String = cardModel) async throws -> (reply: Reply, firstToken: Double, outTokens: Int) {
+/// Every part but the last is cached (with the system prompt before it), so a turn pays full price only for what's new.
+func askClaude(_ parts: [String], key: String, model: String = cardModel) async throws -> (reply: Reply, firstToken: Double, usage: Usage) {
+    let content = parts.enumerated().compactMap { i, text -> [String: Any]? in
+        guard !text.isEmpty else { return nil }  // the API rejects empty text blocks
+        return i < parts.count - 1 ? ["type": "text", "text": text, "cache_control": ["type": "ephemeral"]] : ["type": "text", "text": text]
+    }
     let sonnet = model.hasPrefix("claude-sonnet-5-5")
     var body: [String: Any] = [
         "model": model, "max_tokens": 2000, "stream": true, "system": cardPrompt,
         // Sonnet 5.5 rejects "disabled"; "between_tools" is its thinking-off setting.
         "thinking": ["type": sonnet ? "between_tools" : "disabled"],
         "output_config": ["format": ["type": "json_schema", "schema": replySchema]],
-        "messages": [["role": "user", "content": user]],
+        "messages": [["role": "user", "content": content]],
     ]
     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 30)
     request.httpMethod = "POST"
@@ -237,7 +249,7 @@ func askClaude(_ user: String, key: String, model: String = cardModel) async thr
 
     let started = Date()
     let (bytes, response) = try await URLSession.shared.bytes(for: request)
-    var text = "", firstToken = 0.0, outTokens = 0, stop = ""
+    var text = "", firstToken = 0.0, usage = Usage(), stop = ""
     if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         var err = ""
         for try await line in bytes.lines { err += line }
@@ -251,9 +263,14 @@ func askClaude(_ user: String, key: String, model: String = cardModel) async thr
                 if text.isEmpty { firstToken = Date().timeIntervalSince(started) }
                 text += piece
             }
+        case "message_start":
+            let counts = (event["message"] as? [String: Any])?["usage"] as? [String: Any] ?? [:]
+            usage.fresh = counts["input_tokens"] as? Int ?? 0
+            usage.written = counts["cache_creation_input_tokens"] as? Int ?? 0
+            usage.read = counts["cache_read_input_tokens"] as? Int ?? 0
         case "message_delta":
             stop = (event["delta"] as? [String: Any])?["stop_reason"] as? String ?? stop
-            outTokens = (event["usage"] as? [String: Any])?["output_tokens"] as? Int ?? outTokens
+            usage.out = (event["usage"] as? [String: Any])?["output_tokens"] as? Int ?? usage.out
         case "error":
             throw ModelError("Claude API stream error: \(String(describing: event["error"]).prefix(300))")
         default: break
@@ -262,7 +279,7 @@ func askClaude(_ user: String, key: String, model: String = cardModel) async thr
     guard stop == "end_turn", let reply = try? JSONDecoder().decode(Reply.self, from: Data(text.utf8)) else {
         throw ModelError("Claude stopped with \(stop.isEmpty ? "no reply" : stop)")
     }
-    return (reply, firstToken, outTokens)
+    return (reply, firstToken, usage)
 }
 
 // MARK: - API key (login Keychain, service MeetingShots, account anthropic)
@@ -318,9 +335,15 @@ func assistantSelfTest() {
 
     let request = cardRequest(brief: "B", lines: [Line(speaker: .them, start: 0, text: "Old topic."),
                                                   Line(speaker: .them, start: 1000, text: String(repeating: "We need this. ", count: 60) + "Can you start Monday?")], cards: cards)
+        .joined(separator: "\n")
     let sent = request.split(separator: "\n").filter { $0.hasPrefix("[16:40] Them: ") }
     precondition(!request.contains("Old topic") && request.contains("- Ask about a") && sent.count == 3 && sent.allSatisfy { $0.count <= maxLineChars + 14 }
                  && sent.last!.hasSuffix("Can you start Monday?"), "window, covered list or line split wrong:\n\(request)")
+    // The cached parts stay byte-identical while new lines arrive within the same minute.
+    let talk = (0..<40).map { Line(speaker: $0 % 2 == 0 ? .you : .them, start: Double($0 * 20), text: "Point \($0).") }
+    let earlier = cardRequest(brief: "B", lines: Array(talk[..<34]), cards: []), later = cardRequest(brief: "B", lines: Array(talk[..<36]), cards: [])
+    precondition(earlier[0] == later[0] && earlier[1] == later[1] && earlier[1].hasSuffix("Point 32.") && later[2].hasPrefix("[11:00] Them: Point 33.\n[11:20] You: Point 34."),
+                 "cached parts changed within a minute:\n\(earlier)\n\(later)")
     precondition(clean("Ask Sam — re ↔ *pricing*.</br>") == "Ask Sam, re pricing.", "symbols not stripped: \(clean("Ask Sam — re ↔ *pricing*.</br>"))")
     precondition((1...6).map { backoff(failures: $0, retryAfter: nil) } == [2, 4, 8, 16, 30, 30]
                  && backoff(failures: 1, retryAfter: 10) == 10 && backoff(failures: 3, retryAfter: 1) == 8, "backoff schedule wrong")
