@@ -450,14 +450,21 @@ func askClaude(_ parts: [String], key: String, model: String = cardModel) async 
 private let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                        kSecAttrService as String: "OpenOats Extras", kSecAttrAccount as String: "anthropic"]
 
+// Read once per launch: every Keychain read can raise a password prompt, and each request used to read it.
+private let keyLock = NSLock()
+nonisolated(unsafe) private var cachedKey: String?
+
 /// ANTHROPIC_API_KEY wins so headless runs from a terminal skip the Keychain prompt an unsigned build gets.
 func apiKey() -> String? {
     if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty { return env }
+    keyLock.lock(); defer { keyLock.unlock() }
+    if let cachedKey { return cachedKey }
     var query = keyQuery
     query[kSecReturnData as String] = true
     var out: AnyObject?
     guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-    return String(data: data, encoding: .utf8)
+    cachedKey = String(data: data, encoding: .utf8)
+    return cachedKey
 }
 
 /// Whether a key is saved, without reading it (so no Keychain prompt).
@@ -470,7 +477,9 @@ func setAPIKey(_ key: String) -> Bool {
     SecItemDelete(keyQuery as CFDictionary)
     var item = keyQuery
     item[kSecValueData as String] = Data(key.utf8)
-    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    let saved = SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    keyLock.lock(); cachedKey = saved ? key : nil; keyLock.unlock()
+    return saved
 }
 
 // MARK: - Self-check (part of `OpenOatsExtras --selftest`)
