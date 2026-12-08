@@ -224,7 +224,7 @@ final class PrompterPanel: NSPanel {
         let script = s.script, size = fontSize
         let font = NSFont.systemFont(ofSize: size)
         let body = paragraph(lineHeight: (size * 1.35).rounded())
-        let cueLine = paragraph(lineHeight: 28, before: 2, after: 2), pauseLine = paragraph(lineHeight: (size * 0.6).rounded())
+        let cueLine = paragraph(lineHeight: 32, before: 4, after: 4), pauseLine = paragraph(lineHeight: (size * 0.6).rounded())
         let gapLine = paragraph(lineHeight: (size * 0.55).rounded())
         let headingStyle = NSMutableParagraphStyle()
         headingStyle.paragraphSpacingBefore = 18
@@ -238,7 +238,7 @@ final class PrompterPanel: NSPanel {
         let out = NSMutableAttributedString()
         ranges = Array(repeating: NSRange(location: NSNotFound, length: 0), count: script.tokens.count)
         folds = []
-        var atLineStart = true, style: NSParagraphStyle = body
+        var atLineStart = true, style: NSParagraphStyle = body, wordsEndedLastLine = false
         let foldAt = Dictionary(uniqueKeysWithValues: script.passages.indices.filter(s.folded).map { (script.passages[$0].tokens.lowerBound, $0) })
         func add(_ string: String, _ attributes: [NSAttributedString.Key: Any]) {
             var a = attributes
@@ -276,7 +276,14 @@ final class PrompterPanel: NSPanel {
                 ranges[i] = NSRange(location: out.length, length: (w as NSString).length)
                 add(w, [.font: font, .foregroundColor: dim ? read : unread])
                 atLineStart = false
+                wordsEndedLastLine = true
             case let .cue(kind, label):
+                // A pause on its own line joins the end of the line before it, so it reads as a beat, not a stray speck.
+                if atLineStart, kind == .pause || kind == .longPause, wordsEndedLastLine, out.string.hasSuffix("\n") {
+                    out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1))
+                    atLineStart = false
+                }
+                if kind != .pause && kind != .longPause { wordsEndedLastLine = false }
                 if atLineStart { style = lineStyle(from: i) } else { add(" ", [.font: font]) }
                 let start = out.length
                 if kind == .pause || kind == .longPause {
@@ -289,6 +296,7 @@ final class PrompterPanel: NSPanel {
                 atLineStart = false
             case let .heading(title, note):
                 endLine()
+                wordsEndedLastLine = false
                 let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: white(0.45),
                                                                  .kern: 11 * 0.08, .paragraphStyle: headingStyle]
                 add(title.uppercased() + (note.isEmpty ? "" : "\t" + note.uppercased()) + "\n", attributes)
@@ -296,6 +304,7 @@ final class PrompterPanel: NSPanel {
                 endLine()
             case .gap:
                 endLine()
+                wordsEndedLastLine = false
                 if out.length > 0 { add("\n", [.font: NSFont.systemFont(ofSize: 4), .paragraphStyle: gapLine]) }
             }
             i += 1
