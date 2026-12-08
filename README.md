@@ -32,12 +32,24 @@ A live helper during OpenOats calls (macOS 26). While OpenOats records, a small 
 - **Kept out of screenshots.** The panel floats over the call without taking focus. The Screenshots extra leaves the app's own windows out of its screenshots, and the panel is also marked not to be captured (`sharingType = .none`).
 - **What leaves the Mac.** The brief, the last 15 minutes of transcript, the cards, the checklist, the call time and a list of what was already covered go to the Claude API about once per finished sentence (one request at a time). Audio never leaves the Mac.
 
+### Teleprompter
+
+A script you paste, in a dark strip under the camera that follows your voice during an OpenOats call (macOS 26). The design is in `TELEPROMPTER.md`.
+
+- **Paste once.** Menu bar → **Show Teleprompter**, then ⌘V (or **Paste Script**). Headings, `[pause]`, `[long pause]`, `[CLICK: …]`, `[SCREEN: …]` and `[next]` are understood. The script and your place are kept across launches; **Start from the Top** resets the place.
+- **During a call.** When OpenOats records and a script is loaded, the panel appears where you last left it (first time: top centre of the main display, under the camera). It listens to your mic only. Your line sits on a fixed eye line, read words dim, and a cue pill glows once when you reach it.
+- **Keeps your place.** Words are matched on the Mac against the next 90 words of the script, so the place moves within about a second and holds still while you ad-lib. A finished sentence that didn't move it goes to Claude Haiku 5.5, which spots a paraphrase and moves past it.
+- **Out of order.** Answer a question with a later passage and that passage folds to one line (*✓ Covered · …*); when your reading reaches it, the scroll goes straight past. Click a fold to open it. The jump-around toggle in the hover controls turns this off for a strictly linear read.
+- **Taking over.** Scroll to look ahead (following resumes 3 s later), click any word to say "I'm here". Hover shows the controls: jump-around, A− / A+, pause following, and a menu with Paste Script, Start from the Top and Close. Close stops it for the rest of the call.
+- **Kept out of screen share.** Like the Call Assistant's panel (`sharingType = .none`, no focus taken), with the same caveat for other apps' screen sharing.
+- **What leaves the Mac.** Only for a sentence the Mac could not place: the script's passages (cached), the last two sentences you said and where you are, one request at a time. Audio never leaves the Mac. Without a Claude key it runs on the Mac alone.
+
 ## Setup
 
 1. Open the app. The OpenOats Extras window opens; turn on the extras you want. **Browse Extras…** in the menu bar opens it again.
 2. **Open at Login** in the menu keeps it running whenever OpenOats starts a meeting.
 3. For Screenshots: allow the app under System Settings → Privacy & Security → Screen Recording (it asks when Screenshots first runs), then reopen it. Then **Set Capture Area…** in the menu and drag the box.
-4. For the Call Assistant: **Set Claude API Key…** in the menu, which then reads **Claude API Key Saved (Change…)** (stored in the login Keychain, service `OpenOats Extras`, account `anthropic`). The first call downloads Apple's English speech model if it is missing.
+4. For the Call Assistant and the Teleprompter: **Set Claude API Key…** in the menu, which then reads **Claude API Key Saved (Change…)** (stored in the login Keychain, service `OpenOats Extras`, account `anthropic`). The first call downloads Apple's English speech model if it is missing.
 
 ## Output
 
@@ -51,15 +63,17 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 
 ## Check
 
-- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's rules: reading the brief (agenda, people, checklist, speech hints), cards (ordering, pinning, handled and dismissed cards, names), the checklist (Claude's updates and new items, a click wins, done stays done), the agenda clock (segment, over time), the request (transcript window, long-line splitting, cached parts unchanged within a minute), symbol stripping, its backoff after failed requests, and that a stop during start-up is final.
+- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's rules: reading the brief (agenda, people, checklist, speech hints), cards (ordering, pinning, handled and dismissed cards, names), the checklist (Claude's updates and new items, a click wins, done stays done), the agenda clock (segment, over time), the request (transcript window, long-line splitting, cached parts unchanged within a minute), symbol stripping, its backoff after failed requests, and that a stop during start-up is final, and the Teleprompter's rules: parsing scripts (headings, cue kinds, passages), the voice aligner (verbatim read, paraphrase holds still, skipped sentence, ad-lib, far jumps), folding and gliding past covered passages, the model's answers, clicks, and the cached request.
 - `OpenOatsExtras --capture <dir> <seconds> [x y w h]` runs a capture without the menu bar.
 - `OpenOatsExtras --process <dir>` reruns the cleanup step on a folder.
 - `OpenOatsExtras --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines, request starts and cards as they come, and the measured delays when it stops. Ctrl-C stops it the way closing the panel does.
 - `OpenOatsExtras --cards <brief> <transcript> [cards.json]` runs one card turn on a saved transcript, for tuning the prompt.
 - `scripts/fake-meeting.py <meetings dir> [--script <file> --brief <file>]` plays a made-up sales call, or your own script (`Name: text` per turn, `You` on the mic and every other name on the far side with its own voice, `(pause N)` for silence), into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` times words, lines and cards against when each turn was spoken.
-- `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `OPENOATS_EXTRAS_MODEL` the model.
+- `OpenOatsExtras --prompt <script> <meeting dir>` follows a recording meeting with the Teleprompter, without the panel, and prints each passage, place move (with the words just heard), fold and model answer.
+- `scripts/fake-meeting.py --turns <script.md>` turns a teleprompter script into `You:` turns to edit (add an ad-lib, a paraphrase, a passage said early) and play with `--script`. `scripts/fake-meeting.py --score-prompt <meeting dir> <output>` then checks each voice move against when its words were spoken: delay behind the word (median, p90, max) and wrong moves.
+- `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `OPENOATS_EXTRAS_MODEL` the Call Assistant's model and `OPENOATS_EXTRAS_PROMPT_MODEL` the Teleprompter's.
 - The Keychain key opens without a prompt only for a build signed with the Developer ID, so for headless runs use `SKIP_NOTARIZE=1 SKIP_INSTALL=1 ./build.sh` and run `dist/OpenOats Extras.app/Contents/MacOS/OpenOatsExtras`. `.build/debug/OpenOatsExtras` and `security find-generic-password` both wait on a prompt.
-- To try the panel on a stand-in folder: `OPENOATS_EXTRAS_MEETINGS_DIR=<meetings dir> .build/debug/OpenOatsExtras -extra.call-assistant YES`. With that folder set, the app does not wait for OpenOats to be running. `OPENOATS_EXTRAS_TEST_BRIEF=<file>` pastes a brief when the panel opens, and `OPENOATS_EXTRAS_TEST_SNAPSHOT=<png>` makes the panel draw itself to a file after each update, since screen capture can't see it.
+- To try the panel on a stand-in folder: `OPENOATS_EXTRAS_MEETINGS_DIR=<meetings dir> .build/debug/OpenOatsExtras -extra.call-assistant YES`. With that folder set, the app does not wait for OpenOats to be running. `OPENOATS_EXTRAS_TEST_BRIEF=<file>` pastes a brief when the panel opens, and `OPENOATS_EXTRAS_TEST_SNAPSHOT=<png>` makes the panel draw itself to a file after each update, since screen capture can't see it. The same works for the Teleprompter (`-extra.teleprompter YES -teleprompter.script "$(cat script.md)"`), and `OPENOATS_EXTRAS_TEST_HOVER=1` keeps its hover controls shown.
 
 ## Code
 
@@ -79,8 +93,12 @@ In `Sources/OpenOatsExtras`:
   - `Assistant.swift`: the brief, the board (cards, checklist, agenda segment) and the one place it changes, the agenda clock, the prompt and Claude call, the API key, its self-check.
   - `Live.swift`: tailing OpenOats' growing tracks, transcription with Apple's `SpeechAnalyzer`, the live session, `--assist` and `--cards`.
   - `Panel.swift`: the floating panel, brief box, agenda clock, cards and checklist.
+- `Extras/Teleprompter/`
+  - `TeleprompterExtra.swift`: the extra: showing and hiding the panel with recordings, the saved script and place, its menu section.
+  - `Prompter.swift`: script parsing, the state and its one `reduce`, the voice aligner, the Haiku request for paraphrase, the mic listener, `--prompt`, its self-check.
+  - `PrompterPanel.swift`: the floating panel: the lens, word colours, cue pills, folds, hover controls.
 
-The tuning numbers are at the top of `Processing.swift` and `Capture.swift`.
+The tuning numbers are at the top of `Processing.swift`, `Capture.swift` and `Prompter.swift`.
 
 ## Adding an extra
 
@@ -99,3 +117,7 @@ The tuning numbers are at the top of `Processing.swift` and `Capture.swift`.
 - Call Assistant: other apps' screen sharing (Zoom, Meet, Teams) may show the panel on macOS 15 and later. Keep the panel off a screen or window you share.
 - Call Assistant: an install whose Keychain item was made with the `security` tool asks once to allow access. Choose Always Allow, or save the key again from the menu.
 - Call Assistant: one request per finished sentence adds up on a busy call (Sonnet 5.5 is about $2 per million tokens in and $10 out, at about 7,000 tokens in per request late in a call).
+- Teleprompter: English only. Going back more than a few words by voice needs 6 or more matching words; clicking a word is quicker.
+- Teleprompter: reading a passage again after you've moved past an earlier spot can fold it as covered. Click the fold to open it.
+- Teleprompter: with the Call Assistant also on, the mic is transcribed twice.
+- Teleprompter: the panel's scroll, click, hover and resize handling has no automated check; the following rules behind them do.
