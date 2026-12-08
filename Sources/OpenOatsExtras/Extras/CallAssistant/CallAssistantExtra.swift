@@ -75,21 +75,25 @@ final class CallAssistantExtra: NSObject, Extra {
 
     func quit() async {}
 
-    @objc func setKey() {
-        let alert = NSAlert()
-        alert.messageText = "Claude API Key"
-        alert.informativeText = "The Call Assistant sends the brief and the call transcript to Claude to make its cards. The key is kept in your login Keychain."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, !setAPIKey(key) else { return }
-        let failed = NSAlert()
-        failed.messageText = "Could not save the Claude API key"
-        failed.runModal()
-    }
+    @objc func setKey() { askForAPIKey() }
+}
+
+/// The Claude API key dialog, shared by the extras that call Claude.
+@MainActor func askForAPIKey() {
+    let alert = NSAlert()
+    alert.messageText = "Claude API Key"
+    alert.informativeText = "The Call Assistant sends the brief and the call transcript to Claude to make its cards, and the Teleprompter sends your script "
+        + "and the sentences it could not place. The key is kept in your login Keychain."
+    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Save")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, !setAPIKey(key) else { return }
+    let failed = NSAlert()
+    failed.messageText = "Could not save the Claude API key"
+    failed.runModal()
 }

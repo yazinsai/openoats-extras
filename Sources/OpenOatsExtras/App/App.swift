@@ -47,7 +47,7 @@ func liveOpenOatsMeeting() -> URL? {
 
     override init() {
         let screenshots = ScreenshotsExtra()
-        extras = [screenshots, CallAssistantExtra(screenshots: screenshots)]
+        extras = [screenshots, CallAssistantExtra(screenshots: screenshots), TeleprompterExtra(screenshots: screenshots)]
         super.init()
     }
 
