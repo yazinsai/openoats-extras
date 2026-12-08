@@ -4,6 +4,12 @@ A Mac menu bar app with extras that run alongside [OpenOats](https://github.com/
 
 ## Extras
 
+| Extra | What it does | Needs |
+|---|---|---|
+| [Screenshots](#screenshots) | Saves the slides and shared screens from a meeting whenever they change, with their text, for AI agents to read. | macOS 14, Screen Recording permission |
+| [Call Assistant](#call-assistant) | Paste a brief, and Claude keeps up to 3 live cue cards, a checklist and an agenda clock during the call. | macOS 26, a Claude API key |
+| [Teleprompter](#teleprompter) | Paste a script, and it scrolls under your camera as you read it. It keeps your place when you reword or skip lines, and folds the parts you cover out of order. Hidden from screen share. | macOS 26; a Claude API key is optional, for reworded lines |
+
 ### Screenshots
 
 Saves a screenshot of one area of the screen whenever it changes during a meeting, so AI agents get the slides, charts and shared screens as context.
