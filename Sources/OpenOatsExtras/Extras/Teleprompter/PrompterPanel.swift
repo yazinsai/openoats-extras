@@ -66,7 +66,11 @@ final class PrompterPanel: NSPanel {
         container.lineFragmentPadding = 0
         layoutManager.addTextContainer(container)
         text = PromptTextView(frame: .zero, textContainer: container)
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 200), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 200), styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+        // A titled window with its title bar hidden: borderless windows get no resize edges from macOS.
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = true }
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
