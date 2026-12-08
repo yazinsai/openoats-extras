@@ -3,6 +3,8 @@
 
     scripts/fake-meeting.py [meetings-dir] [--lead-in SECONDS] [--script FILE --brief FILE]
     scripts/fake-meeting.py --score <meeting-dir> <output of OpenOatsExtras --assist>
+    scripts/fake-meeting.py --turns <teleprompter script.md>     (prints it as You turns for --script)
+    scripts/fake-meeting.py --score-prompt <meeting-dir> <output of OpenOatsExtras --prompt>
 
 The default is a made-up sales call. --script plays your own: one "Name: text" line per turn, where "You" is the mic and
 every other name is the far side (each gets its own voice), "(pause N)" for N seconds of silence, and "#" for comments.
@@ -13,7 +15,7 @@ and system.pcm ("Them") as raw 16 kHz mono Int16, 50 ms at a time, the way OpenO
 "done". The brief is written to <meetings-dir>/fake-brief.md. Audio is made with `say -o` and never played.
 When each turn's speech starts and ends is logged to fake-turns.tsv; --score times the assistant's output against it.
 """
-import json, os, re, subprocess, sys, tempfile, time, wave
+import json, os, re, subprocess, sys, tempfile, time, unicodedata, wave
 from datetime import datetime, timezone
 
 BRIEF = """# Call: Dana Reyes, ops lead at Northwind Bakeries (12 shops)
@@ -111,10 +113,75 @@ def score(meeting, output):
         print(f"{name:28s} n={len(xs):<3d} p50={pick(xs, .5):.2f} p90={pick(xs, .9):.2f}" if xs else f"{name:28s} n=0")
 
 
+def as_turns(path):
+    """A teleprompter script as "You:" turns, one per line with words, cues and headings dropped, pauses kept as silence."""
+    for row in open(path):
+        row = row.strip()
+        if row.startswith("#") or set(row) <= set("-"):
+            continue
+        pauses = len(re.findall(r"\[pause\]", row)) + 2 * len(re.findall(r"\[long pause[^\]]*\]", row))
+        text = " ".join(re.sub(r"\[[^\]]*\]|\*\*|`", " ", row).split())
+        if re.search(r"\w", text):
+            print(f"You: {text}")
+        if pauses:
+            print(f"(pause {pauses})")
+
+
+def score_prompt(meeting, output):
+    """Checks each move of the teleprompter's place against the turn being spoken, and how far it trails the word it moved past.
+
+    A move is right when the word it moved past was said in the turn being spoken or the one before. The delay is from when
+    that word was said (spread evenly over its turn's audio) to the move."""
+    plain = lambda x: unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().lower()
+    words = lambda text: [w for w in (re.sub(r"[^\w]", "", plain(x)) for x in text.split()) if w]
+    # A move that ends a folded passage glided past it: the word it moved past was said earlier, on purpose.
+    ranges = {m[1]: (int(m[2]), int(m[3])) for m in (re.match(r"passage (p\d+) words (\d+)-(\d+)", l) for l in open(output)) if m}
+    folded = {ranges[m[1]] for m in (re.search(r" fold (p\d+):", l) for l in open(output)) if m}
+    lines = open(output).read().splitlines()
+    t0 = float(re.search(r"started ([\d.]+)", "\n".join(lines)).group(1))
+    spoken = {}
+    for row in open(os.path.join(meeting, "fake-turns.tsv")):
+        at, n, edge, speaker, text = row.rstrip("\n").split("\t")[:5]
+        if speaker == "you":
+            spoken.setdefault(int(n), {"text": words(text)})[edge] = float(at)
+    order = sorted(spoken.values(), key=lambda t: t["start"])
+    delays, wrong = [], []
+    for line in lines:
+        m = re.match(r"\s*([\d.]+) move (\d+) -> (\d+) by (\w+).*after \"(.*)\"", line)
+        if not m:
+            continue
+        at, by, after = t0 + float(m[1]), m[4], m[5].split()
+        if any(int(m[2]) <= a and b <= int(m[3]) for a, b in folded):
+            print("glided past a fold:", line.strip())
+            continue
+        recent = [t for t in order if t["start"] <= at][-2:]
+        # Where in the last two turns the move's last words were said (up to 3 in a row, so "is" or "a" lands on the right one).
+        tail = after[-3:]
+        when = [t["start"] + (i + 1) / len(t["text"]) * (t["end"] - t["start"]) for t in recent for i in range(len(t["text"]))
+                if t["text"][max(0, i - len(tail) + 1):i + 1] == tail[-(i + 1):]]
+        if by == "voice" and not when:
+            wrong.append(line.strip())
+        elif by == "voice":
+            before = [w for w in when if w <= at + 0.5]
+            delays.append(at - (max(before) if before else min(when)))
+        else:
+            print("check by hand:", line.strip(), "| speaking:", " ".join(recent[-1]["text"]) if recent else "-")
+    pick = lambda xs, p: sorted(xs)[min(len(xs) - 1, round((len(xs) - 1) * p))]
+    if delays:
+        print(f"voice moves: {len(delays) + len(wrong)}, delay behind the word p50={pick(delays, .5):.2f}s p90={pick(delays, .9):.2f}s max={max(delays):.2f}s")
+    print(f"moves past a word not in the turn being spoken: {len(wrong)}")
+    for line in wrong:
+        print("  ", line)
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["--score"]:
         return score(args[1], args[2])
+    if args[:1] == ["--turns"]:
+        return as_turns(args[1])
+    if args[:1] == ["--score-prompt"]:
+        return score_prompt(args[1], args[2])
     flag = lambda name: args[args.index(name) + 1] if name in args else None
     lead_in = float(flag("--lead-in") or 5)
     script = read_script(flag("--script")) if flag("--script") else SCRIPT

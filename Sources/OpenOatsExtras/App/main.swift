@@ -8,6 +8,7 @@ func value(after flag: String, offset: Int = 1) -> String? {
 }
 if args.contains("--selftest") {
     assistantSelfTest()
+    prompterSelfTest()
     selfTest()
     if #available(macOS 26, *) {
         Task { await lifecycleSelfTest(); exit(0) }
@@ -16,6 +17,10 @@ if args.contains("--selftest") {
 } else if let dir = value(after: "--assist") {
     guard #available(macOS 26, *) else { print("the Call Assistant needs macOS 26"); exit(1) }
     Task { await assistHeadless(meeting: URL(fileURLWithPath: dir), briefFile: value(after: "--brief").map { URL(fileURLWithPath: $0) }) }
+    RunLoop.main.run()
+} else if let file = value(after: "--prompt"), let dir = value(after: "--prompt", offset: 2) {
+    guard #available(macOS 26, *) else { print("the teleprompter needs macOS 26"); exit(1) }
+    Task { await promptHeadless(script: URL(fileURLWithPath: file), meeting: URL(fileURLWithPath: dir)) }
     RunLoop.main.run()
 } else if let brief = value(after: "--cards"), let transcript = value(after: "--cards", offset: 2) {
     Task { await cardsOnce(brief: URL(fileURLWithPath: brief), transcript: URL(fileURLWithPath: transcript), cards: value(after: "--cards", offset: 3).map { URL(fileURLWithPath: $0) }) }
