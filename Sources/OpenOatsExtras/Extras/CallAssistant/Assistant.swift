@@ -384,19 +384,27 @@ func backoff(failures: Int, retryAfter: Double?) -> Double {
     max(retryAfter ?? 0, min(30, 2 * pow(2, Double(failures - 1))))
 }
 
-/// One streamed Messages API call with thinking off and the reply held to `replySchema`.
-/// Every part but the last is cached (with the system prompt before it), so a turn pays full price only for what's new.
+/// One card turn: `streamClaude` with the card prompt, the reply held to `replySchema`.
 func askClaude(_ parts: [String], key: String, model: String = cardModel) async throws -> (reply: Reply, firstToken: Double, usage: Usage) {
+    let answer = try await streamClaude(system: cardPrompt, schema: replySchema, parts: parts, key: key, model: model)
+    guard let reply = try? JSONDecoder().decode(Reply.self, from: Data(answer.text.utf8)) else { throw ModelError("Claude sent a reply that does not parse") }
+    return (reply, answer.firstToken, answer.usage)
+}
+
+/// One streamed Messages API call with thinking off and the reply held to `schema`; returns the JSON text.
+/// Every part but the last is cached (with the system prompt before it), so a turn pays full price only for what's new.
+func streamClaude(system: String, schema: [String: Any], parts: [String], key: String, model: String, maxTokens: Int = 2000) async throws
+    -> (text: String, firstToken: Double, usage: Usage) {
     let content = parts.enumerated().compactMap { i, text -> [String: Any]? in
         guard !text.isEmpty else { return nil }  // the API rejects empty text blocks
         return i < parts.count - 1 ? ["type": "text", "text": text, "cache_control": ["type": "ephemeral"]] : ["type": "text", "text": text]
     }
     let sonnet = model.hasPrefix("claude-sonnet-5-5")
     var body: [String: Any] = [
-        "model": model, "max_tokens": 2000, "stream": true, "system": cardPrompt,
+        "model": model, "max_tokens": maxTokens, "stream": true, "system": system,
         // Sonnet 5.5 rejects "disabled"; "between_tools" is its thinking-off setting.
         "thinking": ["type": sonnet ? "between_tools" : "disabled"],
-        "output_config": ["format": ["type": "json_schema", "schema": replySchema]],
+        "output_config": ["format": ["type": "json_schema", "schema": schema]],
         "messages": [["role": "user", "content": content]],
     ]
     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 30)
@@ -439,10 +447,8 @@ func askClaude(_ parts: [String], key: String, model: String = cardModel) async 
         default: break
         }
     }
-    guard stop == "end_turn", let reply = try? JSONDecoder().decode(Reply.self, from: Data(text.utf8)) else {
-        throw ModelError("Claude stopped with \(stop.isEmpty ? "no reply" : stop)")
-    }
-    return (reply, firstToken, usage)
+    guard stop == "end_turn" else { throw ModelError("Claude stopped with \(stop.isEmpty ? "no reply" : stop)") }
+    return (text, firstToken, usage)
 }
 
 // MARK: - API key (login Keychain, service "OpenOats Extras", account anthropic)
