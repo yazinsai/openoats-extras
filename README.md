@@ -50,9 +50,17 @@ A script you paste, in a dark strip under the camera that follows your voice dur
 - **Kept out of screen share.** Like the Call Assistant's panel (`sharingType = .none`, no focus taken), with the same caveat for other apps' screen sharing.
 - **What leaves the Mac.** Only for a sentence the Mac could not place: the script's passages (cached), the last two sentences you said and where you are, one request at a time. Audio never leaves the Mac. Without a Claude key it runs on the Mac alone.
 
+## Install
+
+Download [OpenOats-Extras.zip](https://github.com/yazinsai/openoats-extras/releases/latest/download/OpenOats-Extras.zip), unzip it and move **OpenOats Extras** to Applications. It needs macOS 14; the Call Assistant and the Teleprompter need macOS 26.
+
+## Updates
+
+The app checks for updates once a day (Sparkle, as in OpenOats) and asks before installing one. The prompt has a box to download and install updates on its own from then on. **Check for Updates…** in the menu checks now. If macOS blocks the update, allow OpenOats Extras under System Settings → Privacy & Security → App Management.
+
 ## Setup
 
-1. Open the app. The OpenOats Extras window opens; turn on the extras you want. **Browse Extras…** in the menu bar opens it again.
+1. Open the app. The first time, a short welcome tour shows each extra and ends with their switches; **Welcome Tour…** in the menu bar shows it again. **Browse Extras…** opens the switches on their own.
 2. **Open at Login** in the menu keeps it running whenever OpenOats starts a meeting.
 3. For Screenshots: allow the app under System Settings → Privacy & Security → Screen Recording (it asks when Screenshots first runs), then reopen it. Then **Set Capture Area…** in the menu and drag the box.
 4. For the Call Assistant and the Teleprompter: **Set Claude API Key…** in the menu, which then reads **Claude API Key Saved (Change…)** (stored in the login Keychain, service `OpenOats Extras`, account `anthropic`). The first call downloads Apple's English speech model if it is missing.
@@ -65,7 +73,15 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 
 ## Build
 
-`./build.sh` builds `dist/OpenOats Extras.app`, signs it with the Developer ID in the keychain, notarizes it (keys in `.env`, see the script) and installs it to `/Applications`, removing an old `MeetingShots.app` if one is there. `SKIP_NOTARIZE=1` and `SKIP_INSTALL=1` skip those steps.
+`./build.sh` builds `dist/OpenOats Extras.app` with Sparkle inside, signs it with the Developer ID in the keychain, notarizes it (keys in `.env`, see the script) and installs it to `/Applications`, removing an old `MeetingShots.app` if one is there. `SKIP_NOTARIZE=1` and `SKIP_INSTALL=1` skip those steps.
+
+## Release
+
+`scripts/release.sh 1.2.0` sets the version in `Info.plist` (commits and pushes it), builds and notarizes, zips the app as `dist/OpenOats-Extras.zip`, signs the zip for Sparkle, creates GitHub release `v1.2.0` with the zip, and points `appcast.xml` on the `gh-pages` branch at it. `NOTES="…"` sets the release notes. Run it from `main` with nothing uncommitted.
+
+- The Sparkle signing key is `~/.config/openoats-extras/sparkle_ed25519` (`SPARKLE_KEY_FILE` overrides it), with a copy in the repo secret `SPARKLE_EDDSA_KEY`. Its public half is `SUPublicEDKey` in `Info.plist`. It is not OpenOats' key.
+- The feed is `https://raw.githubusercontent.com/yazinsai/openoats-extras/gh-pages/appcast.xml` and holds the latest release only. The asset is always named `OpenOats-Extras.zip`, so `releases/latest/download/OpenOats-Extras.zip` stays the download link (OpenOats installs Extras from it).
+- Sparkle compares `CFBundleVersion`, so it carries the same number as the version and must go up with every release.
 
 ## Check
 
@@ -79,6 +95,7 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 - `scripts/fake-meeting.py --turns <script.md>` turns a teleprompter script into `You:` turns to edit (add an ad-lib, a paraphrase, a passage said early) and play with `--script`. `scripts/fake-meeting.py --score-prompt <meeting dir> <output>` then checks each voice move against when its words were spoken: delay behind the word (median, p90, max) and wrong moves.
 - `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `OPENOATS_EXTRAS_MODEL` the Call Assistant's model and `OPENOATS_EXTRAS_PROMPT_MODEL` the Teleprompter's.
 - The Keychain key opens without a prompt only for a build signed with the Developer ID, so for headless runs use `SKIP_NOTARIZE=1 SKIP_INSTALL=1 ./build.sh` and run `dist/OpenOats Extras.app/Contents/MacOS/OpenOatsExtras`. `.build/debug/OpenOatsExtras` and `security find-generic-password` both wait on a prompt.
+- `OPENOATS_EXTRAS_TEST_TOUR_PAGE=<n>` opens the welcome tour on page `n` (0 is the welcome page), for screenshots.
 - To try the panel on a stand-in folder: `OPENOATS_EXTRAS_MEETINGS_DIR=<meetings dir> .build/debug/OpenOatsExtras -extra.call-assistant YES`. With that folder set, the app does not wait for OpenOats to be running. `OPENOATS_EXTRAS_TEST_BRIEF=<file>` pastes a brief when the panel opens, and `OPENOATS_EXTRAS_TEST_SNAPSHOT=<png>` makes the panel draw itself to a file after each update, since screen capture can't see it. The same works for the Teleprompter (`-extra.teleprompter YES -teleprompter.script "$(cat script.md)"`), and `OPENOATS_EXTRAS_TEST_HOVER=1` keeps its hover controls shown.
 
 ## Code
@@ -88,6 +105,8 @@ In `Sources/OpenOatsExtras`:
 - `App/main.swift`: the entry point and command-line modes.
 - `App/App.swift`: the `Extra` protocol and the host: following OpenOats, each extra's on/off switch (`extra.<id>` in the app's defaults), the menu bar item and menu, Open at Login, quit.
 - `App/Store.swift`: the OpenOats Extras window.
+- `App/Tour.swift`: the welcome tour, a page per extra from its `steps` and `needs`.
+- `App/Updater.swift`: Sparkle updates and Check for Updates….
 - `App/Logo.swift`: the logo from `assets/logo.svg`, drawn for the menu bar and the window.
 - `Extras/Screenshots/`
   - `ScreenshotsExtra.swift`: the extra: following meetings, manual start and stop, its menu section.
@@ -109,7 +128,7 @@ The tuning numbers are at the top of `Processing.swift`, `Capture.swift` and `Pr
 ## Adding an extra
 
 1. Add a folder under `Sources/OpenOatsExtras/Extras/`.
-2. In it, a class that conforms to `Extra` (in `App/App.swift`): its name, a one-line blurb and an SF Symbol for the window, a status line and menu items, and what it does when the live OpenOats meeting changes, when it is turned off and before the app quits.
+2. In it, a class that conforms to `Extra` (in `App/App.swift`): its name, a one-line blurb and an SF Symbol for the window, a few short steps and what it needs for the welcome tour, a status line and menu items, and what it does when the live OpenOats meeting changes, when it is turned off and before the app quits.
 3. Add it to the `extras` list in `App.init()`.
 
 ## Known limits
@@ -117,7 +136,7 @@ The tuning numbers are at the top of `Processing.swift`, `Capture.swift` and `Pr
 - A large presenter beside a slide with under about 120 letters of text is skipped as a camera view (`cameraTextChars`).
 - Very small text can be misread in `index.md`. The image itself is still saved.
 - Areas wider than 2,000 pixels are scaled down (`maxWidth`).
-- The drag-a-box overlay, the OpenOats Extras window and Open at Login have no automated check.
+- The drag-a-box overlay, the OpenOats Extras window, the welcome tour, updates and Open at Login have no automated check.
 - Call Assistant: English only. Everyone on the far side is one speaker; names on cards come from what is said, not from voices.
 - Call Assistant: names and unusual terms from the brief (people, product names, acronyms, codes like NW12) are passed to Apple's transcriber as hints. On macOS 26.6 it accepts them but its output does not change (measured on a fake call with and without), so expect mangled names; Claude reads through them using the brief. The panel's click, drag and paste handling has no automated check; the card rules behind them do.
 - Call Assistant: other apps' screen sharing (Zoom, Meet, Teams) may show the panel on macOS 15 and later. Keep the panel off a screen or window you share.

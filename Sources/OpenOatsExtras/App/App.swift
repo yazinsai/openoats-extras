@@ -9,6 +9,8 @@ import ServiceManagement
     var symbol: String { get }       // SF Symbol for the store card
     var color: NSColor { get }       // the store card's icon tile
     var unavailable: String? { get } // why it can't run here, nil when it can
+    var steps: [String] { get }      // the welcome tour: how to use it, a short sentence each
+    var needs: String { get }        // the welcome tour: what it needs to run
     var status: String { get }       // one line at the top of the menu
     var recording: Bool { get }      // shows the recording icon in the menu bar
     var onChange: (() -> Void)? { get set }  // set by the host; call it when `recording` changes
@@ -44,6 +46,7 @@ func liveOpenOatsMeeting() -> URL? {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let extras: [any Extra]
     var store: NSWindow?
+    var tour: NSWindow?
 
     override init() {
         let screenshots = ScreenshotsExtra()
@@ -74,7 +77,8 @@ func liveOpenOatsMeeting() -> URL? {
         for extra in extras { extra.onChange = { [weak self] in self?.refreshIcon() } }
         refreshIcon()
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
-        if !extras.contains(where: isOn) { openStore() }
+        Updater.shared.start()
+        if !extras.contains(where: isOn) { defaults.bool(forKey: "tour.seen") ? openStore() : openTour() }
     }
 
     func poll() {
@@ -104,10 +108,12 @@ func liveOpenOatsMeeting() -> URL? {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Browse Extras…", action: #selector(openStore), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Welcome Tour…", action: #selector(openTour), keyEquivalent: "").target = self
         let login = menu.addItem(withTitle: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(Updater.check), keyEquivalent: "").target = Updater.shared
         menu.addItem(withTitle: "Quit OpenOats Extras", action: #selector(quit), keyEquivalent: "").target = self
     }
 

@@ -11,6 +11,12 @@ final class ScreenshotsExtra: NSObject, Extra {
     let symbol = "camera.viewfinder"
     let color: NSColor = .systemBlue
     let unavailable: String? = nil
+    let steps = [
+        "Choose Set Capture Area… in the menu bar and drag a box over where slides and shared screens show up.",
+        "Record in OpenOats. Each time the picture in the box changes, a screenshot is saved. People moving on camera don't count.",
+        "When the call ends, find them in the meeting's screenshots folder, with their text in index.md.",
+    ]
+    let needs = "Screen Recording permission. macOS asks the first time it runs; reopen the app after you allow it."
     var onChange: (() -> Void)?
 
     let picker = RegionPicker()

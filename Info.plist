@@ -9,9 +9,12 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>SUFeedURL</key><string>https://raw.githubusercontent.com/yazinsai/openoats-extras/gh-pages/appcast.xml</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUPublicEDKey</key><string>8k/pbgEeX56R+BXZ2UsaFXL52pSV1BeuVMFvnF7lOf8=</string>
     <key>NSScreenCaptureUsageDescription</key><string>OpenOats Extras saves a screenshot of the area you chose whenever it changes during a meeting.</string>
 </dict>
 </plist>

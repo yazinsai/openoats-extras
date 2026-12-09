@@ -9,6 +9,12 @@ final class TeleprompterExtra: NSObject, Extra, PrompterPanelOwner {
     let symbol = "text.viewfinder"
     let color: NSColor = .systemTeal
     var unavailable: String? { if #available(macOS 26, *) { nil } else { "Needs macOS 26" } }
+    let steps = [
+        "Choose Show Teleprompter in the menu bar and paste your script.",
+        "Record in OpenOats. Your script appears in a strip under the camera.",
+        "Read aloud. It follows your voice, and keeps your place when you reword or skip a line.",
+    ]
+    let needs = "macOS 26. A Claude API key is optional; it helps with lines you reword."
     let recording = false
     var onChange: (() -> Void)?
 

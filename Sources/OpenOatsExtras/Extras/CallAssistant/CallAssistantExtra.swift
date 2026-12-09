@@ -9,6 +9,12 @@ final class CallAssistantExtra: NSObject, Extra {
     let symbol = "text.bubble"
     let color: NSColor = .systemPurple
     var unavailable: String? { if #available(macOS 26, *) { nil } else { "Needs macOS 26" } }
+    let steps = [
+        "Record in OpenOats. A small panel floats beside your call.",
+        "Paste a brief: who you're meeting, what you want from the call, what to ask. Without one it does nothing.",
+        "Up to 3 cards appear as you talk: what to ask next, what needs a reply, a heads-up. Click a card to dismiss it.",
+    ]
+    let needs = "macOS 26 and a Claude API key. Add it with Set Claude API Key… in the menu."
     let recording = false
     var onChange: (() -> Void)?
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Every extra with its switch. Opens from Browse Extras… and on launch when no extra is on.
+/// Every extra with its switch. Opens from Browse Extras… and on launch when no extra is on (the first launch shows the tour).
 struct StoreView: View {
     @ObservedObject var host: App
 
@@ -19,7 +19,7 @@ struct StoreView: View {
             .padding(.bottom, 18)
             ForEach(Array(host.extras.enumerated()), id: \.element.id) { index, extra in
                 if index > 0 { Divider().padding(.leading, 52) }
-                row(extra)
+                ExtraRow(host: host, extra: extra)
             }
             Text("Extras only run while OpenOats is recording.")
                 .font(.caption).foregroundStyle(.tertiary)
@@ -30,8 +30,14 @@ struct StoreView: View {
         .padding(.bottom, 18)
         .frame(width: 420)
     }
+}
 
-    func row(_ extra: any Extra) -> some View {
+/// An extra with its switch, in the store and on the tour's last page.
+struct ExtraRow: View {
+    @ObservedObject var host: App
+    let extra: any Extra
+
+    var body: some View {
         let on = host.isOn(extra)
         return HStack(spacing: 12) {
             Image(systemName: extra.symbol)
