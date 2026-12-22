@@ -12,7 +12,10 @@ v1 kept up to 3 cue cards, a checklist, an agenda clock and the live transcript 
 - **Written answers second.** With no fit, the same reply carries a short written answer, shown as it streams. It uses only facts in the brief and the call.
 - **Quiet by default.** Claude replies "-" for small talk, half-finished thoughts and anything the panel already answers.
 - **Asking early.** It asks 0.5 s after Them's last new word, on the words still being recognised, without waiting for the finished sentence. If they carry on, a request that has shown nothing is dropped and asked again. A sentence that finalises with the same words is not asked twice.
-- **Speed.** Target: the answer starts within about 1.5 s of the pause. Not measured yet.
+- **Speed.** Target: the answer starts within about 1.5 s of the pause. Measured on the fake bakery call (`scripts/fake-meeting.py`, macOS 26, 2026-12-22), from the end of their speech to the answer on the panel, two runs per model:
+  - **Sonnet 5.5 (kept):** p50 1.24 s and 1.05 s, p90 1.29 s and 1.26 s. Both runs showed the right prepared answer for QuickBooks, set-up time and cost, stayed quiet on the small talk, and for the paper scans wrote an answer that offers to check rather than claiming it works. It also wrote answers to statements that were not questions (the lost flour, "I'm not the one who signs off"), up to 4 a run.
+  - **Haiku 5.5:** p50 1.34 s and 1.13 s, p90 1.58 s both runs. Prepared answers right, but one run missed the paper-scans question, and it answered You's own questions as if Them had asked them.
+  - Where the time goes (Sonnet): the transcriber's final line comes about 0.8 s after speech ends (p50), the first token about 0.6 s after the request.
 - **Transcription.** On the Mac, English only, one Apple `SpeechTranscriber` per track.
 - **Saved files.** `<meeting>/assistant/brief.md` and `transcript.md`. No recap.
 
