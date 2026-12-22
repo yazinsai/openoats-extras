@@ -1,56 +1,24 @@
-# Call Assistant (v1)
+# Call Assistant (v2)
 
-A live helper for OpenOats calls, one of the extras in OpenOats Extras. While OpenOats records, it transcribes both sides on the Mac and shows a few short cards that help steer the call toward what you want from it. It does no reporting after the call.
+Shows what to say when the other side of an OpenOats call asks something. Nothing else.
+
+v1 kept up to 3 cue cards, a checklist, an agenda clock and the live transcript on screen. That was too much to look at during a call. v2 removes all of it.
 
 ## Decisions
 
-- **Home.** An extra in OpenOats Extras, next to Screenshots. OpenOats stays a plain recorder. It only shares its live audio. OpenOats PR #788 writes each chunk to `mic.pcm` / `system.pcm` as it arrives, and ADR 0004 documents those files.
-- **Turning it on.** When OpenOats is recording, a small panel offers a brief box. Pasting context into it starts the assistant. Without a brief it does nothing, so plain calls stay fully local.
-- **The brief.** Plain markdown, saved as `<meeting>/assistant/brief.md`, read once when pasted. Everything is background (who they are, what you want, prices, objections to expect), and three kinds of line do more:
-  - `- [ ]` lines become the live checklist.
-  - `## Agenda` lines like `- 9m Reveal: the walkthrough` start the agenda clock. The planned length is the sum.
-  - `## People` lines like `- Dana: ops lead, final say` name who is on the far side.
-- **Transcription.** On the Mac, live, English only. Apple `SpeechAnalyzer` + `SpeechTranscriber` (macOS 26), one per track: `mic.pcm` is "You" and `system.pcm` is "Them". Everyone on the far side is one speaker, because OpenOats records your mic and everything else. Target: about 0.5–1.5 s behind speech.
-- **Cards.** Five kinds, each naming the person on the far side when the transcript makes it clear:
-  1. **Ask next.** The best next question, given the brief and where the talk is.
-  2. **Needs a reply.** They asked or raised something you haven't answered.
-  3. **Probe.** A vague answer, hesitation, skepticism, enthusiasm or a buying signal worth digging into, or something that contradicts what they said earlier.
-  4. **From your brief.** They raise something the brief covers, and the card shows your prepared line.
-  5. **Heads-up.** About you, not them: the segment is over time, a slip against the brief's "Watch for", and near the end, items with no owner or date.
-- **Checklist.** A ledger below the cards, not cards: the brief's items plus what's agreed or asked for on the call, each open, raised (no owner or date yet) or done, with a short outcome ("Priya · Fri"). A click ticks or unticks a row and Claude leaves it alone after that.
-- **Agenda clock.** Time into the call against the plan, the current segment, and how far over it runs. Claude names the segment each turn from the talk; the clock decides until it does.
-- **Card behaviour.**
-  - At most 3 on screen, ordered by the model by how urgent each is now. The rest collapse into "+N more".
-  - You can drag any card into the top 3. A placed card stays until dismissed, and the model never moves it.
-  - A card clears itself when the transcript shows it's handled, or with a click.
-  - A new urgent card gets a silent highlight and one border pulse. No sound, no notification.
-- **Speed.** A card shows about 3–5 s after a sentence ends.
-- **Panel.** Floating, always on top, non-activating, `sharingType = .none`. On macOS 26.6 that hides it from screen capture (tested). The Screenshots extra also leaves out the app's own windows. Other apps' screen sharing on macOS 15 is untested.
-- **Model.** A cloud model you already pay for, chosen by replaying a real past call. See [Model](#model).
+- **Turning it on.** When OpenOats is recording, a small panel offers a brief box. Pasting starts the assistant. Without a brief it does nothing, so plain calls stay fully local.
+- **One answer on screen.** It stays until the next question. No sound, highlight or animation. It never changes while you are talking.
+- **Prepared answers first.** Questions and answers under `## Answers` in the brief are numbered in the request. Claude replies with only the number, so the answer is quick and your words are shown untouched.
+- **Written answers second.** With no fit, the same reply carries a short written answer, shown as it streams. It uses only facts in the brief and the call.
+- **Quiet by default.** Claude replies "-" for small talk, half-finished thoughts and anything the panel already answers.
+- **Asking early.** It asks 0.5 s after Them's last new word, on the words still being recognised, without waiting for the finished sentence. If they carry on, a request that has shown nothing is dropped and asked again. A sentence that finalises with the same words is not asked twice.
+- **Speed.** Target: the answer starts within about 1.5 s of the pause. Not measured yet.
+- **Transcription.** On the Mac, English only, one Apple `SpeechTranscriber` per track.
 - **Saved files.** `<meeting>/assistant/brief.md` and `transcript.md`. No recap.
 
-## Live data shape
+## Model for v1's cards
 
-- `Line { speaker: you|them, start, text }`: final transcript lines. One volatile line per speaker for the words still being heard.
-- `Brief { text, agenda: [Segment(minutes, title)], people: [(name, note)], checklist, vocabulary }`, parsed once.
-- `Board { cards, items, segment }`, changed only by `reduce(board, event)`: a model reply, a pin, a dismiss, a checklist click.
-- `Card { id, kind, who, text, urgency, state: live|pinned|handled|dismissed }`. The model returns changes each turn: new cards, and existing ids it marks handled or re-ranks. The app keeps pinned cards where you put them.
-- `Item { id, text, status: open|raised|done, outcome, byUser }`. The model only moves an item forward, and never touches one you clicked.
-- Each request ends with the call time and segment, the checklist and the cards, after the cached brief and transcript.
-- One model call in flight at a time. It is triggered when a sentence finalises, coalescing whatever arrived while the previous call ran.
-
-## Later (not v1)
-
-- **Briefs folder for agents.** An agent writes `<start time>-<slug>.md` with a small header (start, title, attendees) into a briefs folder. When OpenOats starts that call, the matching file becomes `brief.md`. It is the same format as v1, so nothing changes for the assistant.
-- Upcoming-calls view, calendar matching, Arabic.
-
-## Checks
-
-- `OpenOatsExtras --assist <meetingDir>` runs it without UI and prints lines and cards.
-- A fake-meeting script uses `say` to write voices into a growing meeting folder in real time, and measures how long words take to show and how long cards take to arrive. It plays a built-in sales call or a script file with its brief, for rehearsing a real call.
-- A replay of a real past meeting through the card prompt, used to pick the model and tune the prompt.
-
-## Model
+Kept for its latency numbers. v2's replies are a few tokens to about 40, against about 420 for cards.
 
 Measured on a replay of a real 87-minute call. Each row is 3 points in the call × 5 streamed runs, with 5–7k tokens in. Raw data and scripts are in `research/model-pick/`, which is kept local because it holds call content.
 

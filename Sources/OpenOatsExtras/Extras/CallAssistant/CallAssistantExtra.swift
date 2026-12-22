@@ -5,14 +5,14 @@ import AppKit
 final class CallAssistantExtra: NSObject, Extra {
     let id = "call-assistant"
     let name = "Call Assistant"
-    let blurb = "Live cue cards from Claude that help you steer the call. Paste a brief to start."
+    let blurb = "Shows what to say when they ask you something. Paste a brief to start."
     let symbol = "text.bubble"
     let color: NSColor = .systemPurple
     var unavailable: String? { if #available(macOS 26, *) { nil } else { "Needs macOS 26" } }
     let steps = [
         "Record in OpenOats. A small panel floats beside your call.",
-        "Paste a brief: who you're meeting, what you want from the call, what to ask. Without one it does nothing.",
-        "Up to 3 cards appear as you talk: what to ask next, what needs a reply, a heads-up. Click a card to dismiss it.",
+        "Paste a brief: the background, and your own answers to what they may ask. Without one it does nothing.",
+        "When they ask something, one answer appears: yours if you prepared one, otherwise one Claude writes from the brief.",
     ]
     let needs = "macOS 26 and a Claude API key. Add it with Set Claude API Key… in the menu."
     let recording = false
@@ -88,7 +88,7 @@ final class CallAssistantExtra: NSObject, Extra {
 @MainActor func askForAPIKey() {
     let alert = NSAlert()
     alert.messageText = "Claude API Key"
-    alert.informativeText = "The Call Assistant sends the brief and the call transcript to Claude to make its cards, and the Teleprompter sends your script "
+    alert.informativeText = "The Call Assistant sends the brief and the call transcript to Claude to find your answer, and the Teleprompter sends your script "
         + "and the sentences it could not place. The key is kept in your login Keychain."
     let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
     alert.accessoryView = field

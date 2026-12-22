@@ -23,14 +23,20 @@ BRIEF = """# Call: Dana Reyes, ops lead at Northwind Bakeries (12 shops)
 Background: I sell Ledgerly, which matches supplier invoices to deliveries and flags short shipments. Dana reconciles \
 invoices by hand in spreadsheets. They use QuickBooks Online. Our price is $49 per shop per month; the 3-month pilot is $400 flat.
 
-Expected objection: "we already have QuickBooks". My line: Ledgerly feeds QuickBooks, it doesn't replace it; matching \
-happens before anything is posted.
-
 Goal: a signed pilot for 3 shops starting next month.
 
-- [ ] Confirm budget range for the pilot
-- [ ] Get a pilot start date
-- [ ] Find out who signs off on new software
+## Answers
+
+### We already have QuickBooks, why another tool?
+Ledgerly feeds QuickBooks, it doesn't replace it.
+- Matching happens before anything is posted
+
+### How long does it take to set up?
+Most teams are live in about a week.
+
+### What does it cost?
+The pilot is 400 dollars flat for three months.
+- After that, 49 dollars per shop per month
 """
 
 # (speaker, text): "you" is the seller on the mic, "them" is the prospect on the far side.
@@ -90,27 +96,23 @@ def read_script(path):
 
 
 def score(meeting, output):
-    """Seconds from each turn's speech to its first words, its final line, and the cards that took that line in (p50/p90)."""
+    """Each far-side turn with the answer shown for it and how long after the turn ended (or silence), then p50/p90."""
     lines = open(output).read().splitlines()
     t0 = float(re.search(r"started ([\d.]+)", "\n".join(lines)).group(1))
-    events = [(t0 + float(m[1]), m[2], m[3]) for m in (re.match(r"\s*([\d.]+) (You|Them)( [~=])", l) for l in lines) if m]
-    # A cards line says how long after each line it took in it arrived: "..., 2.9/1.2s after the lines)".
-    replies = [(t0 + float(m[1]), [float(x) for x in m[2].split("/")])
-               for m in (re.match(r"\s*([\d.]+) cards in .*?, ([\d./]+)s after the lines", l) for l in lines) if m]
+    shown = [(t0 + float(m[1]), m[2]) for m in (re.match(r"\s*([\d.]+) shown \(.*?\): (.*)", l) for l in lines) if m]
     turns = {}
     for row in open(os.path.join(meeting, "fake-turns.tsv")):
-        at, n, edge, speaker = row.split("\t")[:4]
-        turns.setdefault(int(n), {"who": "You" if speaker == "you" else "Them"})[edge] = float(at)
-    first, final, cards = [], [], []
-    for t in turns.values():
-        words = next((at for at, who, kind in events if who == t["who"] and kind == " ~" and at >= t["start"]), None)
-        line = next((at for at, who, kind in events if who == t["who"] and kind == " =" and at >= t["end"] - 0.3), None)
-        card = next((at for at, since in replies if line and any(abs(at - s - line) < 0.08 for s in since)), None)
-        for xs, at, since in ((first, words, t["start"]), (final, line, t["end"]), (cards, card, t["end"])):
-            if at: xs.append(at - since)
-    pick = lambda xs, p: sorted(xs)[min(len(xs) - 1, round((len(xs) - 1) * p))]
-    for name, xs in (("speech start -> first words", first), ("speech end -> final line", final), ("speech end -> cards", cards)):
-        print(f"{name:28s} n={len(xs):<3d} p50={pick(xs, .5):.2f} p90={pick(xs, .9):.2f}" if xs else f"{name:28s} n=0")
+        at, n, edge, speaker, text = row.rstrip("\n").split("\t")[:5]
+        if speaker == "them":
+            turns.setdefault(int(n), {"text": text})[edge] = float(at)
+    turns, delays = [turns[n] for n in sorted(turns)], []
+    for t, after in zip(turns, turns[1:] + [None]):
+        until = after["start"] if after else float("inf")
+        mine = [(at - t["end"], q) for at, q in shown if t["start"] <= at < until]
+        delays += [d for d, _ in mine[-1:]]
+        print(f"Them: {t['text']}\n      " + ("; ".join(f"{d:+.2f}s {q}" for d, q in mine) or "(quiet)"))
+    pick = lambda p: sorted(delays)[min(len(delays) - 1, round((len(delays) - 1) * p))]
+    print(f"speech end -> answer shown: n={len(delays)} p50={pick(.5):.2f} p90={pick(.9):.2f}" if delays else "no answers shown")
 
 
 def as_turns(path):

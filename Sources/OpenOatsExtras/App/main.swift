@@ -22,8 +22,8 @@ if args.contains("--selftest") {
     guard #available(macOS 26, *) else { print("the teleprompter needs macOS 26"); exit(1) }
     Task { await promptHeadless(script: URL(fileURLWithPath: file), meeting: URL(fileURLWithPath: dir)) }
     RunLoop.main.run()
-} else if let brief = value(after: "--cards"), let transcript = value(after: "--cards", offset: 2) {
-    Task { await cardsOnce(brief: URL(fileURLWithPath: brief), transcript: URL(fileURLWithPath: transcript), cards: value(after: "--cards", offset: 3).map { URL(fileURLWithPath: $0) }) }
+} else if let brief = value(after: "--answer"), let transcript = value(after: "--answer", offset: 2) {
+    Task { await answerOnce(brief: URL(fileURLWithPath: brief), transcript: URL(fileURLWithPath: transcript)) }
     RunLoop.main.run()
 } else if let i = args.firstIndex(of: "--process"), i + 1 < args.count {
     let result = process(URL(fileURLWithPath: args[i + 1]))

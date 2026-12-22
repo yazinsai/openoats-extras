@@ -7,7 +7,7 @@ A Mac menu bar app with extras that run alongside [OpenOats](https://github.com/
 | Extra | What it does | Needs |
 |---|---|---|
 | [Screenshots](#screenshots) | Saves the slides and shared screens from a meeting whenever they change, with their text, for AI agents to read. | macOS 14, Screen Recording permission |
-| [Call Assistant](#call-assistant) | Paste a brief, and Claude keeps up to 3 live cue cards, a checklist and an agenda clock during the call. | macOS 26, a Claude API key |
+| [Call Assistant](#call-assistant) | Paste a brief, and when they ask you something it shows what to say: your own prepared answer, or one Claude writes from the brief. | macOS 26, a Claude API key |
 | [Teleprompter](#teleprompter) | Paste a script, and it scrolls under your camera as you read it. It keeps your place when you reword or skip lines, and folds the parts you cover out of order. Hidden from screen share. | macOS 26; a Claude API key is optional, for reworded lines |
 
 ### Screenshots
@@ -23,20 +23,27 @@ Saves a screenshot of one area of the screen whenever it changes during a meetin
 
 ### Call Assistant
 
-A live helper during OpenOats calls (macOS 26). While OpenOats records, a small floating panel offers a brief box. Pasting a brief starts it: both sides of the call are transcribed on the Mac, and Claude Sonnet 5.5 keeps up to 3 short cards that help steer the call. Without a brief it does nothing and sends nothing. Closing the panel, or **Stop for This Call** in its menu section, stops it for the rest of the call; **Resume for This Call** brings the panel back. The plan and the model pick are in `PLAN.md`.
+Shows what to say when the other side asks you something (macOS 26), and nothing else. While OpenOats records, a small floating panel offers a brief box. Pasting a brief starts it: both sides of the call are transcribed on the Mac, and Claude Sonnet 5.5 picks or writes the answer. Without a brief it does nothing and sends nothing. Closing the panel, or **Stop for This Call** in its menu section, stops it for the rest of the call; **Resume for This Call** brings the panel back. The design is in `PLAN.md`.
 
-- **The brief.** Plain markdown; the rest is background (who they are, what you want, prices, objections to expect). Three kinds of line do more, and a brief without them works as before:
-  - `- [ ]` lines, anywhere, start the checklist.
-  - `## Agenda` with lines like `- 9m Reveal: the walkthrough` starts the agenda clock. Minutes can have decimals (`- 0.5m Close`).
-  - `## People` with lines like `- Dana: ops lead, final say` tells the assistant who is on the far side, so cards can name them.
-- **Cards.** Ask next, needs a reply, probe (hesitation, skepticism, enthusiasm or a buying signal worth digging into), from your brief, and heads-up. A card names the person it's about when the transcript makes it clear (`NEEDS A REPLY · LIA`). The 3 most urgent show; the rest fold into "+N more" (click it to open). Click a card to dismiss it. Drag a card onto one of the top 3 to pin it there: the model never moves or clears a pinned card, and a pinned card stays until you dismiss it (a drop onto it is refused). A card clears itself when the transcript shows it was handled. A new urgent card gets a tint and one border pulse, with no sound.
-- **Heads-up.** Amber cards about you, not them: the agenda segment is running over and what to cut, something you said that the brief warns against ("You said finished. Say: built, not proven yet."), and near the end, the checklist items that still have no owner or date.
-- **Checklist.** Below the cards, one row per item: `○` open, `◐` raised with no owner or date yet, `✓` done, with the owner and date or result on the right ("Priya · Fri"). Claude ticks items as the call covers them and adds what's agreed or asked for on the call ("You: demo video to Omar", "Dana asks: delivery report export"). Click a row to tick or untick it; Claude leaves a clicked row alone.
-- **Agenda clock.** With an agenda, the top of the panel shows time into the call against the planned length (`07:40 / 20:00`), the segment the talk is in (Claude judges it from the talk; until its first answer, the clock decides), a bar with a notch per segment, and "+2m over" when the segment runs past its planned end. It turns amber when the segment is over and red in the last 3 minutes (less on a short call). Time is read off the mic track, the same clock as the transcript.
+- **The brief.** Plain markdown. Everything is background, except `## Answers`, which holds the answers you prepared:
+
+  ```markdown
+  They run 12 bakeries. I want a signed pilot.
+
+  ## Answers
+
+  ### What does it cost?
+  The pilot is 400 dollars flat for three months.
+  - After that, 49 dollars per shop per month
+  ```
+
+  The line under a question is what to say first, and the lines after it are points.
+- **One answer at a time.** Their question small, the words to open with large, then the points. It stays until they ask something else. Small talk changes nothing, and neither does anything while you are talking.
+- **Your answers first.** When one you prepared fits, it shows word for word. Otherwise Claude writes a short one from the brief and what you've said on the call. It is told never to invent facts, and to offer to come back to them when the brief doesn't say.
 - **Position.** The panel opens where you last left it, so it stays on a second display.
-- **Speakers.** `mic.pcm` is "You" and `system.pcm` is "Them", so everyone on the far side is one speaker.
+- **Speakers.** `mic.pcm` is "You" and `system.pcm` is "Them", so everyone on the far side is one speaker. Use headphones: if the mic picks up their voice, it counts as you talking and answers come later.
 - **Kept out of screenshots.** The panel floats over the call without taking focus. The Screenshots extra leaves the app's own windows out of its screenshots, and the panel is also marked not to be captured (`sharingType = .none`).
-- **What leaves the Mac.** The brief, the last 15 minutes of transcript, the cards, the checklist, the call time and a list of what was already covered go to the Claude API about once per finished sentence (one request at a time). Audio never leaves the Mac.
+- **What leaves the Mac.** The brief, the last 15 minutes of transcript and the answer on the panel go to the Claude API each time they pause after saying something new. Audio never leaves the Mac.
 
 ### Teleprompter
 
@@ -85,12 +92,12 @@ The Call Assistant writes `<OpenOats meeting folder>/assistant/brief.md` and `tr
 
 ## Check
 
-- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's rules: reading the brief (agenda, people, checklist, speech hints), cards (ordering, pinning, handled and dismissed cards, names), the checklist (Claude's updates and new items, a click wins, done stays done), the agenda clock (segment, over time), the request (transcript window, long-line splitting, cached parts unchanged within a minute), symbol stripping, its backoff after failed requests, and that a stop during start-up is final, and the Teleprompter's rules: parsing scripts (headings, cue kinds, passages), the voice aligner (verbatim read, paraphrase holds still, skipped sentence, ad-lib, far jumps), folding and gliding past covered passages, the model's answers, clicks, and the cached request.
+- `swift build && .build/debug/OpenOatsExtras --selftest` checks change detection and the cleanup step on generated slides, and the assistant's rules: reading the brief (prepared answers, background, speech hints), reading replies (nothing, a prepared answer, a written one as it streams), the request (transcript window, long-line splitting, cached parts unchanged within a minute), symbol stripping, its backoff after failed requests, and that a stop during start-up is final, and the Teleprompter's rules: parsing scripts (headings, cue kinds, passages), the voice aligner (verbatim read, paraphrase holds still, skipped sentence, ad-lib, far jumps), folding and gliding past covered passages, the model's answers, clicks, and the cached request.
 - `OpenOatsExtras --capture <dir> <seconds> [x y w h]` runs a capture without the menu bar.
 - `OpenOatsExtras --process <dir>` reruns the cleanup step on a folder.
-- `OpenOatsExtras --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines, request starts and cards as they come, and the measured delays when it stops. Ctrl-C stops it the way closing the panel does.
-- `OpenOatsExtras --cards <brief> <transcript> [cards.json]` runs one card turn on a saved transcript, for tuning the prompt.
-- `scripts/fake-meeting.py <meetings dir> [--script <file> --brief <file>]` plays a made-up sales call, or your own script (`Name: text` per turn, `You` on the mic and every other name on the far side with its own voice, `(pause N)` for silence), into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` times words, lines and cards against when each turn was spoken.
+- `OpenOatsExtras --assist <meeting dir> [--brief <file>]` runs the Call Assistant without the panel on a meeting that is recording, prints lines and answers as they come, and the measured delays when it stops. Ctrl-C stops it the way closing the panel does.
+- `OpenOatsExtras --answer <brief> <transcript>` runs one model turn on a saved transcript, for tuning the prompt.
+- `scripts/fake-meeting.py <meetings dir> [--script <file> --brief <file>]` plays a made-up sales call, or your own script (`Name: text` per turn, `You` on the mic and every other name on the far side with its own voice, `(pause N)` for silence), into a stand-in meeting folder in real time (two `say` voices, written to the tracks, never played aloud) and writes its brief to `<meetings dir>/fake-brief.md`. Run `--assist` on the folder it prints, save the output, then `scripts/fake-meeting.py --score <meeting dir> <output>` lists what showed for each thing they said, and how long after they finished.
 - `OpenOatsExtras --prompt <script> <meeting dir>` follows a recording meeting with the Teleprompter, without the panel, and prints each passage, place move (with the words just heard), fold and model answer.
 - `scripts/fake-meeting.py --turns <script.md>` turns a teleprompter script into `You:` turns to edit (add an ad-lib, a paraphrase, a passage said early) and play with `--script`. `scripts/fake-meeting.py --score-prompt <meeting dir> <output>` then checks each voice move against when its words were spoken: delay behind the word (median, p90, max) and wrong moves.
 - `ANTHROPIC_API_KEY` overrides the Keychain key (a terminal build otherwise waits on a Keychain prompt), `OPENOATS_EXTRAS_MODEL` the Call Assistant's model and `OPENOATS_EXTRAS_PROMPT_MODEL` the Teleprompter's.
@@ -115,9 +122,9 @@ In `Sources/OpenOatsExtras`:
   - `RegionPicker.swift`: the drag-a-box overlay.
 - `Extras/CallAssistant/`
   - `CallAssistantExtra.swift`: the extra: opening and closing the panel with meetings, the API key menu item.
-  - `Assistant.swift`: the brief, the board (cards, checklist, agenda segment) and the one place it changes, the agenda clock, the prompt and Claude call, the API key, its self-check.
-  - `Live.swift`: tailing OpenOats' growing tracks, transcription with Apple's `SpeechAnalyzer`, the live session, `--assist` and `--cards`.
-  - `Panel.swift`: the floating panel, brief box, agenda clock, cards and checklist.
+  - `Assistant.swift`: the brief, the prompt and Claude call, reading its replies, the API key, its self-check.
+  - `Live.swift`: tailing OpenOats' growing tracks, transcription with Apple's `SpeechAnalyzer`, when to ask, the live session, `--assist` and `--answer`.
+  - `Panel.swift`: the floating panel: the brief box, then the answer.
 - `Extras/Teleprompter/`
   - `TeleprompterExtra.swift`: the extra: showing and hiding the panel with recordings, the saved script and place, its menu section.
   - `Prompter.swift`: script parsing, the state and its one `reduce`, the voice aligner, the Haiku request for paraphrase, the mic listener, `--prompt`, its self-check.
@@ -137,11 +144,10 @@ The tuning numbers are at the top of `Processing.swift`, `Capture.swift` and `Pr
 - Very small text can be misread in `index.md`. The image itself is still saved.
 - Areas wider than 2,000 pixels are scaled down (`maxWidth`).
 - The drag-a-box overlay, the OpenOats Extras window, the welcome tour, updates and Open at Login have no automated check.
-- Call Assistant: English only. Everyone on the far side is one speaker; names on cards come from what is said, not from voices.
-- Call Assistant: names and unusual terms from the brief (people, product names, acronyms, codes like NW12) are passed to Apple's transcriber as hints. On macOS 26.6 it accepts them but its output does not change (measured on a fake call with and without), so expect mangled names; Claude reads through them using the brief. The panel's click, drag and paste handling has no automated check; the card rules behind them do.
+- Call Assistant: English only. Everyone on the far side is one speaker.
+- Call Assistant: names and unusual terms from the brief (people, product names, acronyms, codes like NW12) are passed to Apple's transcriber as hints. On macOS 26.6 it accepts them but its output does not change (measured on a fake call with and without), so expect mangled names; Claude reads through them using the brief. The panel's paste handling has no automated check.
 - Call Assistant: other apps' screen sharing (Zoom, Meet, Teams) may show the panel on macOS 15 and later. Keep the panel off a screen or window you share.
 - Call Assistant: an install whose Keychain item was made with the `security` tool asks once to allow access. Choose Always Allow, or save the key again from the menu.
-- Call Assistant: one request per finished sentence adds up on a busy call (Sonnet 5.5 is about $2 per million tokens in and $10 out, at about 7,000 tokens in per request late in a call).
 - Teleprompter: English only. Going back more than a few words by voice needs 6 or more matching words; clicking a word is quicker.
 - Teleprompter: reading a passage again after you've moved past an earlier spot can fold it as covered. Click the fold to open it.
 - Teleprompter: with the Call Assistant also on, the mic is transcribed twice.

@@ -2,7 +2,7 @@ import AVFAudio
 import Foundation
 import Speech
 
-// The live side of the Call Assistant: tail OpenOats' growing tracks, transcribe them on the Mac, and ask for cards.
+// The live side of the Call Assistant: tail OpenOats' growing tracks, transcribe them on the Mac, and ask what to say.
 
 /// OpenOats' live tracks: raw 16 kHz mono little-endian Int16 (ADR 0004, "Reading a Meeting while it records").
 let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
@@ -132,20 +132,19 @@ final class Track: @unchecked Sendable {
 enum LiveEvent {
     case volatile(Speaker, String)
     case line(Line, sinceSpeechEnd: Double?)
-    case asking(newLines: Int)
-    case cards(Reply, seconds: Double, firstToken: Double, usage: Usage, sinceLines: [Double])
+    case shown(Answer, sinceWords: Double)  // an answer's first words reach the panel, seconds after Them's last new words
+    case replied(String, seconds: Double, firstToken: Double, usage: Usage)
     case failed(String)
 }
 
-/// One meeting's assistant: two tracks in, lines and cards out, files in `<meeting>/assistant/`.
+/// One meeting's assistant: two tracks in, one answer at a time out, files in `<meeting>/assistant/`.
 @available(macOS 26, *)
 @MainActor
 final class CallAssistant {
     let meeting: URL
     let brief: Brief
     private(set) var lines: [Line] = []
-    private(set) var volatile: [Speaker: String] = [:]
-    private(set) var board: Board
+    private(set) var answer: Answer?          // what's on the panel; stays until the next one
     private(set) var status = "Starting…"
     /// idle → starting → running → stopping → stopped. Stopped is terminal; a stop while starting is picked up by start().
     enum Phase: Comparable { case idle, starting, running, stopping, stopped }
@@ -154,10 +153,17 @@ final class CallAssistant {
     var onChange: (() -> Void)?
     var onEvent: ((LiveEvent) -> Void)?
 
+    private let pause = 0.5                   // seconds without new words from Them before asking
     private var tracks: [Track] = []
-    private var inFlight: Task<Void, Never>?  // the one model turn allowed at a time, including its wait after a failure
+    private var hearing = ""                  // Them's words not finalised yet
+    private var asked: [String] = []          // Them's words when the last request went out
+    private var themAt = Date.distantPast     // when each side last said something new
+    private var youAt = Date.distantPast
+    private var timer: Task<Void, Never>?     // the wait for Them to pause
+    private var turn: Task<Void, Never>?      // the one model turn allowed at a time
+    private var showing = false               // the turn in flight has put its answer on the panel
     private var failures = 0                  // failed turns in a row
-    private var unsent: [Date] = []  // when each line not yet sent to the model was finalised
+    private var retryAt = Date.distantPast
     private var watch: Timer?
     private var transcript: FileHandle?
     private var awake: NSObjectProtocol?
@@ -165,17 +171,6 @@ final class CallAssistant {
     init(meeting: URL, brief: String) {
         self.meeting = meeting
         self.brief = Brief(brief)
-        board = Board(self.brief)
-    }
-
-    func send(_ event: BoardEvent) {
-        board = reduce(board, event)
-        onChange?()
-    }
-
-    /// Seconds into the recording, read off the mic track's size: the clock transcript lines are on.
-    var elapsed: Double {
-        Double((try? FileManager.default.attributesOfItem(atPath: meeting.appendingPathComponent("mic.pcm").path)[.size] as? UInt64) ?? 0) / 32000
     }
 
     func start() async {
@@ -200,7 +195,7 @@ final class CallAssistant {
         guard phase == .starting else { return await teardown() }  // stopped while starting up
         phase = .running
         if let problem { return fail(problem) }
-        // Without this macOS naps a menu bar app, and lines and cards land seconds late.
+        // Without this macOS naps a menu bar app, and answers land seconds late.
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Call Assistant")
         status = apiKey() == nil ? "No Claude API key: use Set Claude API Key… in the menu" : "Listening"
         onChange?()
@@ -231,16 +226,16 @@ final class CallAssistant {
         }
     }
 
-    /// Sends nothing more to Claude (the turn in flight is cancelled, queued lines dropped), finishes transcribing what was
+    /// Sends nothing more to Claude (the turn in flight is cancelled), finishes transcribing what was
     /// recorded into transcript.md, and closes it.
     private func teardown() async {
         phase = .stopping
         watch?.invalidate()
-        unsent = []
-        inFlight?.cancel()
+        timer?.cancel()
+        turn?.cancel()
         for track in tracks { await track.finish() }
         tracks = []
-        await inFlight?.value
+        await turn?.value
         try? transcript?.close()
         transcript = nil
         awake.map(ProcessInfo.processInfo.endActivity)
@@ -259,54 +254,92 @@ final class CallAssistant {
     private func heard(_ result: SpeechTranscriber.Result, from speaker: Speaker, start: Double, readAt: Date?) {
         let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
         if result.isFinal {
-            volatile[speaker] = nil
-            guard !text.isEmpty else { onChange?(); return }
-            let line = Line(speaker: speaker, start: start, text: text)
-            lines.append(line)
-            do {
-                try transcript?.write(contentsOf: Data("[\(clock(line.start))] \(speaker.rawValue): \(text)\n".utf8))
-            } catch {  // a full disk: stop writing the transcript, keep everything else running
-                NSLog("OpenOats Extras: transcript.md no longer written: \(error.localizedDescription)")
-                try? transcript?.close()
-                transcript = nil
-            }
-            unsent.append(Date())
-            onEvent?(.line(line, sinceSpeechEnd: readAt.map { Date().timeIntervalSince($0) }))
-            ask()
+            if speaker == .them { hearing = "" }
+            if !text.isEmpty { add(Line(speaker: speaker, start: start, text: text), readAt: readAt) }
         } else {
-            volatile[speaker] = text
+            if speaker == .them { hearing = text }
             onEvent?(.volatile(speaker, text))
         }
-        onChange?()
+        guard !text.isEmpty else { return }
+        if speaker == .you { youAt = Date() } else { themSpoke(finished: result.isFinal) }
     }
 
-    /// One turn in flight at a time; lines that finalise meanwhile go out together in the next turn.
-    private func ask() {
-        guard phase < .stopping, inFlight == nil, !unsent.isEmpty, let key = apiKey() else { return }
-        let waiting = unsent
-        unsent = []
-        let request = cardRequest(brief: brief, lines: lines, board: board, elapsed: elapsed)
-        let sent = Date()
-        onEvent?(.asking(newLines: waiting.count))
-        inFlight = Task {
-            do {
-                let answer = try await askClaude(request, key: key)
-                let now = Date()
-                failures = 0
-                board = reduce(board, .reply(answer.reply))
-                status = "Listening"
-                onEvent?(.cards(answer.reply, seconds: now.timeIntervalSince(sent), firstToken: answer.firstToken,
-                                usage: answer.usage, sinceLines: waiting.map { now.timeIntervalSince($0) }))
-            } catch where !Task.isCancelled {
-                failures += 1
-                status = error.localizedDescription
-                onEvent?(.failed(error.localizedDescription))
-                try? await Task.sleep(for: .seconds(backoff(failures: failures, retryAfter: (error as? ModelError)?.retryAfter)))
-            } catch {}
-            inFlight = nil
-            onChange?()
+    private func add(_ line: Line, readAt: Date?) {
+        lines.append(line)
+        do {
+            try transcript?.write(contentsOf: Data("[\(clock(line.start))] \(line.speaker.rawValue): \(line.text)\n".utf8))
+        } catch {  // a full disk: stop writing the transcript, keep everything else running
+            NSLog("OpenOats Extras: transcript.md no longer written: \(error.localizedDescription)")
+            try? transcript?.close()
+            transcript = nil
+        }
+        onEvent?(.line(line, sinceSpeechEnd: readAt.map { Date().timeIntervalSince($0) }))
+    }
+
+    /// Them's words so far, so a sentence that finalises just as it was heard is not asked about twice.
+    private var themWords: [String] {
+        Array(plainWords((lines.filter { $0.speaker == .them }.suffix(8).map(\.text) + [hearing]).joined(separator: " ")).suffix(60))
+    }
+
+    /// New words from Them: drop a turn that hasn't shown anything (it was asked too early), and ask once they pause.
+    private func themSpoke(finished: Bool) {
+        guard phase == .running, themWords != asked else { return }
+        themAt = Date()
+        if !showing, turn != nil { turn?.cancel(); turn = nil; asked = [] }
+        ask(after: finished ? 0 : pause)
+    }
+
+    private func ask(after delay: Double) {
+        timer?.cancel()
+        timer = Task {
+            var wait = max(delay, retryAt.timeIntervalSinceNow)
+            // Hold while an answer is still being written, or while you are talking: the panel never changes under you.
+            repeat {
+                try? await Task.sleep(for: .seconds(max(0, wait)))
+                if Task.isCancelled { return }
+                wait = 0.2
+            } while turn != nil || Date().timeIntervalSince(youAt) < 1
             ask()
         }
+    }
+
+    private func ask() {
+        guard phase == .running, themWords != asked, let key = apiKey() else { return }
+        asked = themWords
+        showing = false
+        let request = answerRequest(brief: brief, lines: lines, hearing: hearing, onScreen: answer)
+        let sent = Date(), spoke = themAt
+        turn = Task {
+            do {
+                let reply = try await streamClaude(system: answerPrompt, parts: request, key: key, model: answerModel, maxTokens: 300) { [weak self] text in
+                    if !Task.isCancelled { self?.show(text, done: false, spoke: spoke) }
+                }
+                if Task.isCancelled { return }
+                show(reply.text, done: true, spoke: spoke)
+                failures = 0
+                status = "Listening"
+                onEvent?(.replied(reply.text, seconds: Date().timeIntervalSince(sent), firstToken: reply.firstToken, usage: reply.usage))
+            } catch {
+                if Task.isCancelled { return }  // replaced by a newer turn, or stopped
+                failures += 1
+                retryAt = Date().addingTimeInterval(backoff(failures: failures, retryAfter: (error as? ModelError)?.retryAfter))
+                asked = []
+                fail(error.localizedDescription)
+                ask(after: 0)
+            }
+            showing = false
+            turn = nil
+            onChange?()
+        }
+    }
+
+    private func show(_ reply: String, done: Bool, spoke: Date) {
+        guard let new = readAnswer(reply, done: done, prepared: brief.answers) else { return }
+        if !showing { onEvent?(.shown(new, sinceWords: Date().timeIntervalSince(spoke))) }
+        showing = true
+        guard new != answer else { return }
+        answer = new
+        onChange?()
     }
 }
 
@@ -339,17 +372,8 @@ func percentile(_ xs: [Double], _ p: Double) -> String {
     return String(format: "%.2f", s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))])
 }
 
-func printBoard(_ board: Board, _ brief: Brief, elapsed: Double) {
-    let (top, more) = onScreen(board.cards)
-    for c in top { print("    [\(c.urgency)] \(c.kind.rawValue)\(c.who.isEmpty ? "" : " · \(c.who)") \(c.id)\(c.state.isPinned ? " (pinned)" : ""): \(c.text)") }
-    if !more.isEmpty { print("    +\(more.count) more: " + more.map(\.id).joined(separator: ", ")) }
-    let mark: [Item.Status: String] = [.open: "○", .raised: "◐", .done: "✓"]
-    for item in board.items where item.status != .open || item.byUser { print("    \(mark[item.status]!) \(item.id): \(item.text)\(item.outcome.isEmpty ? "" : "  [\(item.outcome)]")") }
-    print("    \(callTime(brief, elapsed: elapsed, said: board.segment))")
-}
-
-/// `OpenOatsExtras --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and cards as they come,
-/// and the measured delays when the meeting stops recording. `scripts/fake-meeting.py --score` times the output against speech.
+/// `OpenOatsExtras --assist <meetingDir> [--brief <file>]`: runs the assistant without UI, prints lines and answers as they
+/// come, and the measured delays when the meeting stops recording. `scripts/fake-meeting.py --score` times them against speech.
 @available(macOS 26, *)
 @MainActor
 func assistHeadless(meeting: URL, briefFile: URL?) async {
@@ -357,31 +381,28 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     guard !brief.isEmpty else { print("no brief: pass --brief <file>"); exit(1) }
     let assistant = CallAssistant(meeting: meeting, brief: brief)
     let t0 = Date()
-    var lineLag: [Double] = [], cardLag: [Double] = [], turn: [Double] = [], firstToken: [Double] = [], total = Usage()
+    var lineLag: [Double] = [], shownLag: [Double] = [], turn: [Double] = [], firstToken: [Double] = [], total = Usage()
     func stamp() -> String { String(format: "%7.2f", Date().timeIntervalSince(t0)) }
-    func lagText(_ lag: Double?) -> String { lag.map { String(format: " (+%.2fs)", $0) } ?? "" }
     assistant.onEvent = { event in
         switch event {
         case let .volatile(speaker, text):
             print("\(stamp()) \(speaker.rawValue) ~ \(text)")
         case let .line(line, lag):
             if let lag { lineLag.append(lag) }
-            print("\(stamp()) \(line.speaker.rawValue) = [\(clock(line.start))] \(line.text)\(lagText(lag))")
-        case let .asking(n):
-            print("\(stamp()) request sent (\(n) new lines)")
-        case let .cards(reply, seconds, first, usage, since):
+            print("\(stamp()) \(line.speaker.rawValue) = [\(clock(line.start))] \(line.text)\(lag.map { String(format: " (+%.2fs)", $0) } ?? "")")
+        case let .shown(answer, since):
+            shownLag.append(since)
+            print("\(stamp()) shown (+\(String(format: "%.2f", since))s): \(answer.question)")
+        case let .replied(text, seconds, first, usage):
             turn.append(seconds)
-            total.fresh += usage.fresh; total.written += usage.written; total.read += usage.read; total.out += usage.out
             firstToken.append(first)
-            cardLag += since
-            print("\(stamp()) cards in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s, \(usage.out) tokens out, in: \(usage.fresh) new, \(usage.written) cached now, \(usage.read) from cache, "
-                  + "\(since.map { String(format: "%.1f", $0) }.joined(separator: "/"))s after the lines); handled: \(reply.handled), segment: \(reply.segment)")
-            printBoard(assistant.board, assistant.brief, elapsed: assistant.elapsed)
+            total.fresh += usage.fresh; total.written += usage.written; total.read += usage.read; total.out += usage.out
+            print("\(stamp()) reply in \(String(format: "%.2f", seconds))s (first token \(String(format: "%.2f", first))s): \(text.split(separator: "\n").joined(separator: " | "))")
         case let .failed(message):
             print("\(stamp()) error: \(message)")
         }
     }
-    print("started \(t0.timeIntervalSince1970), model \(cardModel), brief \(brief.count) chars, checklist: \(assistant.brief.checklist.count) items, \(assistant.brief.agenda.count) agenda segments, hints: \(assistant.brief.vocabulary.joined(separator: ", "))")
+    print("started \(t0.timeIntervalSince1970), model \(answerModel), brief \(brief.count) chars, \(assistant.brief.answers.count) prepared answers")
     // Ctrl-C stops the way closing the panel does.
     signal(SIGINT, SIG_IGN)
     let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
@@ -393,7 +414,7 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     print("""
     measured (seconds)            n    p50    p90
     speech end -> final line     \(lineLag.count)  \(percentile(lineLag, 0.5))  \(percentile(lineLag, 0.9))
-    final line -> cards          \(cardLag.count)  \(percentile(cardLag, 0.5))  \(percentile(cardLag, 0.9))
+    last words -> answer shown   \(shownLag.count)  \(percentile(shownLag, 0.5))  \(percentile(shownLag, 0.9))
     model turn                   \(turn.count)  \(percentile(turn, 0.5))  \(percentile(turn, 0.9))
     model first token            \(firstToken.count)  \(percentile(firstToken, 0.5))  \(percentile(firstToken, 0.9))
     tokens in: \(total.fresh) new, \(total.written) cached now, \(total.read) from cache; \(total.out) out
@@ -401,10 +422,8 @@ func assistHeadless(meeting: URL, briefFile: URL?) async {
     exit(0)
 }
 
-/// `OpenOatsExtras --cards <brief> <transcript> [cards.json]`: one model turn on a saved transcript, to tune the prompt.
-/// The transcript has `[mm:ss] You|Them: text` lines; cards.json is `[{id, kind, who, text, urgency, state}]`.
-func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
-    struct Planted: Decodable { var id: String; var kind: CardKind; var who: String?; var text: String; var urgency: Int; var state: String }
+/// `OpenOatsExtras --answer <brief> <transcript>`: one model turn on a saved transcript (`[mm:ss] You|Them: text` lines), to tune the prompt.
+func answerOnce(brief: URL, transcript: URL) async {
     guard let briefText = try? String(contentsOf: brief, encoding: .utf8), let text = try? String(contentsOf: transcript, encoding: .utf8) else {
         print("cannot read the brief or transcript"); exit(1)
     }
@@ -413,23 +432,12 @@ func cardsOnce(brief: URL, transcript: URL, cards file: URL?) async {
         let seconds = m.1.split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
         return Line(speaker: Speaker(rawValue: String(m.2))!, start: seconds, text: String(m.3))
     }
-    let parsed = Brief(briefText), elapsed = lines.last?.start ?? 0
-    var board = Board(parsed)
-    if let file, let planted = try? JSONDecoder().decode([Planted].self, from: Data(contentsOf: file)) {
-        board.cards = planted.enumerated().map { i, p in
-            Card(id: p.id, kind: p.kind, who: p.who ?? "", text: p.text, urgency: p.urgency,
-                 state: p.state == "pinned" ? .pinned(slot: i % topSlots) : p.state == "handled" ? .handled : .live)
-        }
-    }
     guard let key = apiKey() else { print("no Claude API key"); exit(1) }
     let started = Date()
     do {
-        let answer = try await askClaude(cardRequest(brief: parsed, lines: lines, board: board, elapsed: elapsed), key: key)
-        print(String(format: "%@: %.2fs, first token %.2fs, %d tokens out, %d lines in", cardModel, Date().timeIntervalSince(started), answer.firstToken, answer.usage.out, lines.count))
-        print("  returned: " + answer.reply.cards.map { "[\($0.urgency)] \($0.kind.rawValue) \($0.who) \($0.id): \($0.text)" }.joined(separator: "\n            "))
-        print("  handled: \(answer.reply.handled), items: \(answer.reply.items.map { "\($0.id) \($0.status.rawValue) \($0.outcome)" }), segment: \(answer.reply.segment)")
-        print("  on screen:")
-        printBoard(reduce(board, .reply(answer.reply)), parsed, elapsed: elapsed)
+        let reply = try await streamClaude(system: answerPrompt, parts: answerRequest(brief: Brief(briefText), lines: lines, hearing: "", onScreen: nil),
+                                           key: key, model: answerModel, maxTokens: 300)
+        print(String(format: "%@: %.2fs, first token %.2fs\n", answerModel, Date().timeIntervalSince(started), reply.firstToken) + reply.text)
         exit(0)
     } catch {
         print("error: \(error.localizedDescription)")

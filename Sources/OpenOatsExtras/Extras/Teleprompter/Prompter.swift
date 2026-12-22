@@ -386,7 +386,7 @@ final class Teleprompter {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
             return "English speech recognition is not available on this Mac"
         }
-        let track = Track(url: meeting.appendingPathComponent("mic.pcm"), speaker: .you, locale: locale, hints: terms(state.script.text, names: []))
+        let track = Track(url: meeting.appendingPathComponent("mic.pcm"), speaker: .you, locale: locale, hints: terms(state.script.text))
         do {
             try await track.start { [weak self] result, _, readAt in self?.heard(result, readAt: readAt) }
         } catch {
