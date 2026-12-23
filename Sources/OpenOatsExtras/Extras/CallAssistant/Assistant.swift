@@ -124,10 +124,11 @@ You get a BRIEF, numbered PREPARED ANSWERS, the TRANSCRIPT (newest last) and wha
 said last. Reply with exactly one of these and nothing else:
 
 1. A single "-" to leave the panel as it is. This is the usual reply. Use it for everything that is not a question or a \
-complaint put to You: small talk, "okay", "right", news, facts about themselves, their plans or doubts, how they work today, \
-what they will do next, agreeing, thinking aloud, or a sentence that has not reached its question. A problem they describe is \
-not a complaint unless You caused it. Also use it when what is ON SCREEN already answers them, or You already answered. \
-Questions You asked are never theirs. When unsure, use "-": a needless change is distracting.
+complaint put to You: small talk, even as a question ("how are you?", "can you hear me?", the weather), "okay", "right", \
+news, facts about themselves, their plans or doubts, how they work today, what they will do next, agreeing, thinking aloud, \
+or a sentence that has not reached its question. A problem they describe is not a complaint unless You caused it. \
+Also use it when what is ON SCREEN already answers them, or You already answered. Questions You asked are never theirs. \
+When unsure, use "-": a needless change is distracting.
 
 2. "A" and the number, such as A3, when a prepared answer fits what they asked, however they worded it. Prefer this to 3.
 
@@ -141,9 +142,13 @@ Rules for 3:
 - Every line, points included, is words You say aloud to them: first person, plain, warm, direct. Never an instruction to \
 You, such as "Ask about..." or "Mention that...". No labels, no symbols.
 - Use only facts in the BRIEF, the PREPARED ANSWERS or what You said in the TRANSCRIPT. Never invent a date, amount, name, \
-reason, feeling or promise. If the answer is not there, the opening sentence says so honestly and offers to check or think \
-about it and come back to them.
+reason, feeling or promise. If the answer is not there, say so plainly and offer to check and come back to them, such as \
+"I'm not sure about that. Let me check and get back to you." Never mention notes, a brief or guessing.
+- When they complain, or say You did, said or promised something, and neither the BRIEF nor You's own words confirm it: be \
+sorry they are dealing with it, and say you will look into it and come back to them. Do not admit it, dispute it, explain it, \
+or say when it will be fixed.
 - Never deny, dodge or play down something the BRIEF says is true.
+- Do not ask them anything back.
 """
 
 /// The user message for one turn, in three parts so the first two are cached between turns: the brief, the transcript up to
@@ -168,12 +173,12 @@ func answerRequest(brief: Brief, lines: [Line], hearing: String, onScreen: Answe
     ]
 }
 
-/// The answer in a reply, or nil when there is none (yet). A written answer shows while it streams; a prepared one only
-/// once the reply is `done`, since "A1" may still become "A12".
+/// The answer in a reply, or nil when there is none (yet). A written answer shows while it streams, a prepared one as soon
+/// as its number is whole: "A1" may still become "A12" when there are 10 or more, so then it waits until the reply is `done`.
 func readAnswer(_ reply: String, done: Bool, prepared: [Answer]) -> Answer? {
     let lines = reply.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     guard let first = lines.first else { return nil }
-    if done, let m = first.wholeMatch(of: #/A(\d+)\.?/#), let n = Int(m.1), prepared.indices.contains(n - 1) { return prepared[n - 1] }
+    if let m = first.wholeMatch(of: #/A(\d+)\.?/#), let n = Int(m.1), prepared.indices.contains(n - 1), done || n * 10 > prepared.count { return prepared[n - 1] }
     guard first.hasPrefix("Q:") else { return nil }
     let said = lines.dropFirst().map { clean($0.hasPrefix("-") ? String($0.dropFirst()) : $0) }.filter { !$0.isEmpty }
     guard let say = said.first else { return nil }
@@ -324,7 +329,8 @@ func assistantSelfTest() {
     // Replies: leave alone, a prepared answer word for word (only once complete), and a written one as it streams.
     func read(_ s: String, done: Bool = true) -> Answer? { readAnswer(s, done: done, prepared: brief.answers) }
     precondition(read("-") == nil && read("") == nil && read("A9") == nil && read("A0") == nil && read("Sure, here it is") == nil, "a reply with no answer showed one")
-    precondition(read("A2") == brief.answers[1] && read("A1\n") == brief.answers[0] && read("A1", done: false) == nil, "prepared answer wrong")
+    precondition(read("A2") == brief.answers[1] && read("A1\n") == brief.answers[0] && read("A1", done: false) == brief.answers[0]
+                 && readAnswer("A1", done: false, prepared: Array(repeating: brief.answers[0], count: 10)) == nil, "prepared answer wrong")
     precondition(read("Q: Set up time?", done: false) == nil && read("Q: Set up time?\nAbout", done: false) == Answer(question: "Set up time?", say: "About"), "streaming answer wrong")
     precondition(read("Q: Set up time?\nAbout a week — *usually*.\n- We do it\n-") == Answer(question: "Set up time?", say: "About a week, usually.", points: ["We do it"]), "written answer wrong")
     precondition(plainWords("So, how long?") == plainWords("so how long") && plainWords("how long") != plainWords("how long was"), "plain words wrong")
