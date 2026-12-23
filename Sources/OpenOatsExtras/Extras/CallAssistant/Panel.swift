@@ -59,7 +59,13 @@ final class AssistantPanel: NSPanel {
         contentView = stack
         refresh()
         if let screen = NSScreen.main?.visibleFrame { setFrameTopLeftPoint(NSPoint(x: screen.maxX - panelWidth - 20, y: screen.maxY - 20)) }
-        setFrameAutosaveName("Call Assistant")  // back where you last put it, on whichever display
+        // Back where you last put it. AppKit moves the saved frame to the display in use, so put it back on its own if that is connected.
+        let saved = (defaults.string(forKey: "NSWindow Frame Call Assistant") ?? "").split(separator: " ").compactMap { Double($0) }
+        setFrameAutosaveName("Call Assistant")
+        if saved.count >= 4 {
+            let topLeft = NSPoint(x: saved[0], y: saved[1] + saved[3])
+            if NSScreen.screens.contains(where: { $0.frame.contains(NSPoint(x: topLeft.x + panelWidth / 2, y: topLeft.y - 10)) }) { setFrameTopLeftPoint(topLeft) }
+        }
         fit()
         // Test hook: a brief file "pasted" on open, for checks on a Mac nobody is at.
         if let file = testHooks["OPENOATS_EXTRAS_TEST_BRIEF"], let text = try? String(contentsOfFile: file, encoding: .utf8) {
